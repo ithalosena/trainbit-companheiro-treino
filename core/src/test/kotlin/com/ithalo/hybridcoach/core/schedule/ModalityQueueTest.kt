@@ -101,7 +101,7 @@ class ModalityQueueTest {
             s(1, Modality.RUN, 0, "done"), s(2, Modality.RUN, 2), s(3, Modality.RUN, 9, "skipped"),
             s(10, Modality.STRENGTH, 1, "done"), s(11, Modality.STRENGTH, 5),
         )
-        assertEquals(1 to 3, ModalityQueue.progress(list, Modality.RUN))
+        assertEquals(1 to 2, ModalityQueue.progress(list, Modality.RUN))
         assertEquals(1 to 2, ModalityQueue.progress(list, Modality.STRENGTH))
         assertEquals(2, ModalityQueue.remaining(list))
         assertEquals(mon.plusDays(5), ModalityQueue.projectedEnd(list))

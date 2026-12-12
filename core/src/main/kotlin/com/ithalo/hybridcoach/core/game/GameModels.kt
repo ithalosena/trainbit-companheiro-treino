@@ -13,6 +13,8 @@ data class SessionFact(
     val done: Boolean,
     val skipped: Boolean,
     val rpe: Int?,
+    /** The day the plan gave it; [date] is where the queue moved it (the day it was done, once done). */
+    val plannedDate: LocalDate = date,
 )
 
 /** A logged set. For [timed] exercises (planks, intervals) [reps] holds the seconds done. */

@@ -59,8 +59,12 @@ interface HybridDao {
     @Query("UPDATE PlannedExerciseEntity SET status = 'skipped', skipReason = :reason WHERE id = :id")
     suspend fun skipExercise(id: Long, reason: String)
 
-    @Query("UPDATE PlannedExerciseEntity SET substituteExerciseId = :exerciseId, substituteReason = :reason WHERE id = :id")
-    suspend fun substituteExercise(id: Long, exerciseId: String, reason: String)
+    /** Swaps in [exerciseId] with its own prescription; a stopwatch of the replaced exercise is stopped and cleared. */
+    @Query(
+        "UPDATE PlannedExerciseEntity SET substituteExerciseId = :exerciseId, substituteReason = :reason, subSets = :sets, subReps = :reps, " +
+            "subLoadKg = :loadKg, subRestSeconds = :restSeconds, subNotes = '', timerStartedAt = NULL, timerAccumulatedMs = 0 WHERE id = :id",
+    )
+    suspend fun substituteExercise(id: Long, exerciseId: String, reason: String, sets: Int, reps: String, loadKg: Double?, restSeconds: Int)
 
     /** First set of each exercise of a plan: the order the exercises were really done in. */
     @Query(
@@ -139,6 +143,10 @@ interface HybridDao {
     )
     fun observeSetLogRowsForExercise(exerciseId: String): Flow<List<SetLogRow>>
 
+    /** Sets of [exerciseId] from other sessions, oldest first (by when they were logged). */
+    @Query(SET_LOG_ROW_SELECT + "WHERE l.exerciseId = :exerciseId AND l.sessionId != :excludeSessionId ORDER BY l.timestamp, l.id")
+    suspend fun setLogRowsForExercise(exerciseId: String, excludeSessionId: Long): List<SetLogRow>
+
     /** Every set, from any session, of the exercises trained in [sessionId]: enough to tell the records it beat. */
     @Query(
         SET_LOG_ROW_SELECT + "WHERE l.exerciseId IN (SELECT exerciseId FROM SetLogEntity WHERE sessionId = :sessionId) ORDER BY l.timestamp, l.id",
@@ -161,7 +169,7 @@ interface HybridDao {
     @Query(
         "SELECT l.sessionId AS sessionId, l.exerciseId AS exerciseId, e.canonicalName AS exerciseName, " +
             "l.repsDone AS reps, l.loadKg AS loadKg, l.failed AS failed, l.rpe AS rpe, " +
-            "pe.sets AS plannedSets, pe.reps AS plannedReps, pe.loadKg AS plannedLoadKg, s.date AS date " +
+            "$SETS_OF_LOG AS plannedSets, $REPS_OF_LOG AS plannedReps, $LOAD_OF_LOG AS plannedLoadKg, s.date AS date " +
             "FROM SetLogEntity l " +
             "JOIN PlannedSessionEntity s ON s.id = l.sessionId " +
             "JOIN PlannedExerciseEntity pe ON pe.id = l.plannedExerciseId " +
@@ -296,14 +304,14 @@ interface HybridDao {
 
     // Gamification: the whole history, read as plain rows for the core GameEngine.
     @Query(
-        "SELECT s.id AS id, s.planId AS planId, s.date AS date, s.type AS type, s.status AS status, f.rpeOverall AS rpe, s.optional AS optional " +
+        "SELECT s.id AS id, s.planId AS planId, s.date AS date, s.plannedDate AS plannedDate, s.type AS type, s.status AS status, f.rpeOverall AS rpe, s.optional AS optional " +
             "FROM PlannedSessionEntity s LEFT JOIN SessionFeedbackEntity f ON f.sessionId = s.id",
     )
     suspend fun gameSessions(): List<GameSessionRow>
 
     @Query(
         "SELECT l.sessionId AS sessionId, l.exerciseId AS exerciseId, e.canonicalName AS exerciseName, l.repsDone AS reps, " +
-            "l.loadKg AS loadKg, l.failed AS failed, s.date AS date, pe.reps AS plannedReps FROM SetLogEntity l " +
+            "l.loadKg AS loadKg, l.failed AS failed, s.date AS date, $REPS_OF_LOG AS plannedReps FROM SetLogEntity l " +
             "JOIN ExerciseEntity e ON e.id = l.exerciseId JOIN PlannedSessionEntity s ON s.id = l.sessionId " +
             "LEFT JOIN PlannedExerciseEntity pe ON pe.id = l.plannedExerciseId",
     )
@@ -329,7 +337,7 @@ interface HybridDao {
     suspend fun hasQuestionnaire(): Boolean
 }
 
-data class GameSessionRow(val id: Long, val planId: Long, val date: String, val type: String, val status: String, val rpe: Int?, val optional: Boolean = false)
+data class GameSessionRow(val id: Long, val planId: Long, val date: String, val plannedDate: String = "", val type: String, val status: String, val rpe: Int?, val optional: Boolean = false)
 
 data class GameSetRow(
     val sessionId: Long,
@@ -359,8 +367,14 @@ private const val EXERCISE_SELECT =
         "JOIN ExerciseEntity e ON e.id = pe.exerciseId " +
         "LEFT JOIN ExerciseEntity sub ON sub.id = pe.substituteExerciseId "
 
+/** A logged set's target: the substitute's own for sets done after a swap (logged under its id), else the plan's. */
+private const val SWAPPED_LOG = "(pe.substituteExerciseId IS NOT NULL AND pe.subReps IS NOT NULL AND l.exerciseId = pe.substituteExerciseId)"
+private const val REPS_OF_LOG = "CASE WHEN $SWAPPED_LOG THEN pe.subReps ELSE pe.reps END"
+private const val SETS_OF_LOG = "CASE WHEN $SWAPPED_LOG THEN COALESCE(pe.subSets, pe.sets) ELSE pe.sets END"
+private const val LOAD_OF_LOG = "CASE WHEN $SWAPPED_LOG THEN pe.subLoadKg ELSE pe.loadKg END"
+
 private const val SET_LOG_ROW_SELECT =
-    "SELECT l.*, e.canonicalName AS exerciseName, s.date AS sessionDate, pe.reps AS plannedReps FROM SetLogEntity l " +
+    "SELECT l.*, e.canonicalName AS exerciseName, s.date AS sessionDate, $REPS_OF_LOG AS plannedReps FROM SetLogEntity l " +
         "JOIN ExerciseEntity e ON e.id = l.exerciseId " +
         "LEFT JOIN PlannedExerciseEntity pe ON pe.id = l.plannedExerciseId " +
         "JOIN PlannedSessionEntity s ON s.id = l.sessionId "

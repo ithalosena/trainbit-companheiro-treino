@@ -53,4 +53,17 @@ object MigrationSql {
             "WHERE p2.`planId` = `PlannedSessionEntity`.`planId` AND (p2.`type` = 'run') = (`PlannedSessionEntity`.`type` = 'run') " +
             "AND (p2.`date` < `PlannedSessionEntity`.`date` OR (p2.`date` = `PlannedSessionEntity`.`date` AND p2.`id` <= `PlannedSessionEntity`.`id`)))",
     )
+
+    /** 9 -> 10: warm-up of a session, the substitute's own prescription, and the plan's stand-ins per exercise. */
+    val V9_TO_10 = listOf(
+        "ALTER TABLE `PlannedSessionEntity` ADD COLUMN `warmupType` TEXT",
+        "ALTER TABLE `PlannedSessionEntity` ADD COLUMN `warmupMinutes` INTEGER",
+        "ALTER TABLE `PlannedSessionEntity` ADD COLUMN `warmupNote` TEXT",
+        "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `subSets` INTEGER",
+        "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `subReps` TEXT",
+        "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `subLoadKg` REAL",
+        "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `subRestSeconds` INTEGER",
+        "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `subNotes` TEXT",
+        "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `alternatives` TEXT",
+    )
 }

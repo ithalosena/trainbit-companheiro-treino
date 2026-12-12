@@ -182,7 +182,7 @@ Botão **"Exportar resumo do bloco"** gera JSON compacto (e uma versão em texto
   "summary_version": 1,
   "plan_name": "Bloco 1 - Base híbrida",
   "period": { "start": "2026-11-09", "end": "2026-12-06" },
-  "adherence": { "planned_sessions": 16, "done": 13, "skipped": 3, "skip_reasons": ["cansaço", "trabalho", "chuva"] },
+  "adherence": { "planned_sessions": 16, "done": 13, "skipped": 3, "skip_reasons": ["cansaço", "trabalho", "chuva"], "extras_planned": 8, "extras_done": 5 },
   "strength": [
     {
       "exercise": "Supino reto com barra",

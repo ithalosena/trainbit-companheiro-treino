@@ -180,3 +180,18 @@ class ExerciseCatalog(val entries: List<CatalogEntry>) {
         private fun JsonObject.str(k: String): String? = this[k]?.jsonPrimitive?.contentOrNull
     }
 }
+
+/**
+ * Stand-ins for an exercise whose equipment is busy (T13): the plan's `alternatives` first; without them, catalog
+ * exercises with the same main muscle and kind but other equipment, reviewed names first.
+ */
+object StandIns {
+    fun suggest(current: CatalogEntry, planned: List<CatalogEntry>, catalog: List<CatalogEntry>, limit: Int = 3): List<CatalogEntry> {
+        if (planned.isNotEmpty()) return planned.filter { it.id != current.id }.distinctBy { it.id }.take(limit)
+        val muscle = current.primary.firstOrNull() ?: return emptyList()
+        return catalog
+            .filter { it.id != current.id && it.primary.firstOrNull() == muscle && it.kind == current.kind && it.equipment != current.equipment }
+            .sortedWith(compareBy({ it.autoTranslated }, { it.canonicalName.length }))
+            .take(limit)
+    }
+}

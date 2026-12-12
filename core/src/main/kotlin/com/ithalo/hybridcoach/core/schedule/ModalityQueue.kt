@@ -92,9 +92,12 @@ object ModalityQueue {
         return moved
     }
 
-    /** Done and planned sessions of [modality] (complementary ones left out), e.g. 7 of 12. */
+    /**
+     * Done and planned sessions of [modality], e.g. 7 of 12. Complementary ones are left out, and so are the ones
+     * skipped on purpose ("Pular de vez"), so a block can still reach 12 of 12; sliding never changes either number.
+     */
     fun progress(sessions: List<QueueSession>, modality: Modality): Pair<Int, Int> {
-        val list = queue(sessions, modality)
+        val list = queue(sessions, modality).filter { it.status != "skipped" }
         return list.count { it.done } to list.size
     }
 

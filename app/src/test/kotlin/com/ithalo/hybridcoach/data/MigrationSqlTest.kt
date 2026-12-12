@@ -150,4 +150,26 @@ class MigrationSqlTest {
         assertEquals(1L, db.longs("SELECT COUNT(*) FROM PlannedSessionEntity WHERE status = 'done'").single())
         db.close()
     }
+    @Test
+    fun `9 to 10 adds warm-up, substitute prescription and stand-ins and keeps every row`() {
+        val db = create(9)
+        db.exec("INSERT INTO PlanEntity (id, name, startDate, durationWeeks, goal, notes, rawJson, createdAt, status, number, previousPlanId, phase, closedAt) VALUES (1, 'Bloco', '2026-11-09', 4, '', '', '{}', 0, 'active', 1, NULL, NULL, NULL)")
+        db.exec("INSERT INTO PlannedSessionEntity (id, planId, weekNumber, dayOfWeek, date, type, title, estimatedMinutes, status, skipReason, variant, optional, startedAt, plannedDate, sequence, daysLate, gapDaysAtStart, reentryApplied) VALUES (10, 1, 1, 'mon', '2026-11-12', 'strength', 'A', 60, 'pending', NULL, 'gym', 0, 5000, '2026-11-09', 1, NULL, 3, NULL)")
+        db.exec("INSERT INTO ExerciseEntity (id, canonicalName, muscles) VALUES ('prancha-lateral', 'Prancha lateral', NULL)")
+        db.exec("INSERT INTO ExerciseEntity (id, canonicalName, muscles) VALUES ('abdominal-maquina', 'Abdominal na máquina', NULL)")
+        db.exec("INSERT INTO PlannedExerciseEntity (id, sessionId, exerciseId, orderIndex, sets, reps, loadKg, restSeconds, rpeTarget, notes, status, skipReason, substituteExerciseId, substituteReason, extraSets, variant, queueOrder, postponeCount, postponeReason, timerStartedAt, timerAccumulatedMs, pain, painNote) VALUES (100, 10, 'prancha-lateral', 0, 3, '20s', NULL, 30, NULL, 'cada lado', 'pending', NULL, 'abdominal-maquina', 'ocupado', 0, 'gym', 0, 1, 'equipamento ocupado', NULL, 4000, 0, NULL)")
+        db.exec("INSERT INTO SetLogEntity VALUES (1, 10, 100, 'prancha-lateral', 0, 44, 0.0, 0, 7, 5000)")
+        MigrationSql.V9_TO_10.forEach { db.exec(it) }
+        for (table in schema(10).getValue("entities").jsonArray.map { it.jsonObject.getValue("tableName").jsonPrimitive.content }) {
+            assertEquals(expectedColumns(10, table), columns(db, table), table)
+        }
+        // Nothing lost; the new columns start empty (a swap made before keeps the plan's target, as before).
+        assertEquals(listOf(5000L), db.longs("SELECT startedAt FROM PlannedSessionEntity"))
+        assertEquals(listOf(3L), db.longs("SELECT gapDaysAtStart FROM PlannedSessionEntity"))
+        assertEquals(listOf(null), db.longs("SELECT warmupMinutes FROM PlannedSessionEntity"))
+        assertEquals(listOf(null), db.longs("SELECT subSets FROM PlannedExerciseEntity"))
+        assertEquals(listOf(4000L), db.longs("SELECT timerAccumulatedMs FROM PlannedExerciseEntity"))
+        assertEquals(listOf(1L), db.longs("SELECT COUNT(*) FROM SetLogEntity WHERE repsDone = 44"))
+        db.close()
+    }
 }

@@ -21,7 +21,7 @@ O usuário treina na academia, mas em alguns dias pode precisar treinar em casa.
 {{/HOME_VERSION}}
 {{#BIKE}}
 ## Bike ergométrica
-O usuário tem bike ergométrica em casa. Você pode usá-la como aquecimento ou cardio leve dentro de sessões de musculação, como exercício "Bike ergométrica" com `reps` em tempo (ex.: `"10min"`), `sets: 1` e `load_kg: null`. Não substitua as sessões de corrida por bike.
+O usuário tem bike ergométrica em casa. Nas sessões feitas em casa, use-a como aquecimento (`warmup` com `type: "bike"`) ou como cardio leve, como exercício "Bike ergométrica" com `reps` em tempo (ex.: `"10min"`), `sets: 1` e `load_kg: null`. Não substitua as sessões de corrida por bike.
 
 {{/BIKE}}
 {{#EXTRAS}}
@@ -52,6 +52,8 @@ Use este resumo para ajustar cargas, volume e ritmos do novo bloco (aderência �
 - {{DELOAD_INSTRUCTION}}
 - Respeite os dias disponíveis e os minutos por sessão informados no perfil. No máximo 2 sessões no mesmo dia.
 - Preencha `load_kg` com `null` quando não houver base para estimar a carga.
+- Em toda sessão `strength` principal, inclua `warmup`: aquecimento geral antes do primeiro exercício, com `type` (`bike` ou `treadmill` quando houver na academia ou em casa, `mobility` sem equipamento, `other` para outro), `minutes` de 5 a 10 e `note` curta. Não coloque séries de aquecimento com carga: o app calcula essas sozinho.
+- Nos exercícios principais (compostos), inclua `alternatives`: até 2 nomes da lista de exercícios válidos que treinem o mesmo músculo ou movimento com outro equipamento, para quando o aparelho estiver ocupado. Respeite as limitações do perfil também nas alternativas. Nos acessórios, omita.
 - Use `weeks: [1, 2]` para agrupar semanas com sessões idênticas, em vez de repetir. Todas as semanas de 1 a {{DURATION_WEEKS}} devem aparecer exatamente uma vez.
 - Paces de corrida em segundos por km; `min` é o pace mais rápido e `max` o mais lento.
 - {{EXTRAS_INSTRUCTION}}
@@ -64,7 +66,7 @@ Responda **somente** com JSON válido: sem comentários, sem texto antes ou depo
 - `plan`: `name` (texto), `start_date` (`AAAA-MM-DD`, de preferência uma segunda-feira), `duration_weeks` (1 a 12), `goal` (texto), `notes` (texto curto). Opcional: `phase` (`base`, `progression`, `peak` ou `deload`).
 - `weeks[]`: `weeks` (lista de números de semana), `focus` (texto), `is_deload` (true/false), `sessions` (lista).
 - `sessions[]`: `day_of_week` (`mon|tue|wed|thu|fri|sat|sun`), `type` (`strength` ou `run`), `title`, `estimated_minutes`. Opcional: `optional` (`true` só numa sessão extra em casa; omita nas principais).
-  - `strength` tem `exercises`: `name`, `sets` (1 a 10), `reps` (**texto**: `"8"`, `"6-8"`, `"AMRAP"`, `"30s"`), `load_kg` (número ou `null`), `rest_seconds` (0 a 600), `rpe_target` (1 a 10 ou `null`), `notes`, e opcionais `exercise_id` (id da lista de exercícios válidos) `custom` (`true` só quando o exercício não está na lista) e `justification` (texto curto, quando a carga passa da partida sugerida). Opcional na sessão: `home_exercises` (mesmo formato de `exercises`), só quando pedido acima.
+  - `strength` tem `exercises`: `name`, `sets` (1 a 10), `reps` (**texto**: `"8"`, `"6-8"`, `"AMRAP"`, `"30s"`), `load_kg` (número ou `null`), `rest_seconds` (0 a 600), `rpe_target` (1 a 10 ou `null`), `notes`, e opcionais `exercise_id` (id da lista de exercícios válidos) `custom` (`true` só quando o exercício não está na lista) `justification` (texto curto, quando a carga passa da partida sugerida) e `alternatives` (lista de até 2 nomes). Na sessão: `warmup` (`{"type": "bike|treadmill|mobility|other", "minutes": 5 a 10, "note": "texto"}`) e, só quando pedido acima, `home_exercises` (mesmo formato de `exercises`).
   - `run` tem `blocks`: `kind` (`warmup|steady|interval|recovery|cooldown`), exatamente um entre `duration_seconds` e `distance_m`, `target_pace_sec_per_km` (`{"min": n, "max": n}` com 150 a 900, `min <= max`, ou `null`), `repeat` (>= 1).
 
 ## Exemplo completo e válido

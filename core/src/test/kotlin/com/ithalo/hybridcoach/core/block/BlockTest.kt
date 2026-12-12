@@ -41,7 +41,7 @@ class BlockTest {
         val short = listOf(listOf(set(8, 40.0), set(7, 40.0)))
         assertEquals(40.0, Progression.decide(short, "6-8", rules, consolidation = false)!!.loadKg)
         // Light loads (dumbbells) go up by the small step.
-        val light = listOf(listOf(set(8, 12.0), set(8, 12.0)))
+        val light = listOf(listOf(set(8, 12.0, rpe = 7), set(8, 12.0, rpe = 8)))
         assertEquals(13.0, Progression.decide(light, "6-8", rules, consolidation = false)!!.loadKg)
         // Consolidation: never up.
         assertEquals(40.0, Progression.decide(top, "6-8", rules, consolidation = true)!!.loadKg)

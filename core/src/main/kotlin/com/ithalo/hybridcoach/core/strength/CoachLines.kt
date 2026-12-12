@@ -26,6 +26,7 @@ object CoachLines {
     const val SESSION_DONE = "Treino concluído. Mandou bem!"
     const val WORK_DONE_AWAY = "O tempo do exercício terminou enquanto você estava fora. Pode registrar a série."
     const val NEW_RECORD = "Novo recorde!"
+    const val WARMUP_DONE = "Aquecimento feito. Vamos ao primeiro exercício."
 
     private fun describe(n: NextSet, sameExercise: Boolean): String {
         val parts = buildList {

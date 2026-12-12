@@ -173,6 +173,17 @@ fun SessionScreen(sessionId: Long, onBack: () -> Unit, onStart: (Long, String) -
                         Text(stringResource(if (setLogs.isEmpty() && s.startedAt == null) R.string.today_start else R.string.session_resume))
                     }
                 }
+                s.warmupMinutes?.let { min ->
+                    val type = stringResource(
+                        when (s.warmupType) {
+                            "bike" -> R.string.warmup_type_bike
+                            "treadmill" -> R.string.warmup_type_treadmill
+                            "mobility" -> R.string.warmup_type_mobility
+                            else -> R.string.warmup_type_other
+                        },
+                    )
+                    Text(stringResource(R.string.session_warmup, stringResource(R.string.warmup_line, type, min)), style = Retro.type.body)
+                }
                 RetroWindow(stringResource(R.string.session_window_exercises), Modifier.fillMaxWidth()) {
                     exercises.forEachIndexed { i, item ->
                         if (i > 0) RetroDivider(dashed = true)
@@ -282,7 +293,7 @@ fun SessionScreen(sessionId: Long, onBack: () -> Unit, onStart: (Long, String) -
 
 @Composable
 private fun ExerciseRow(item: PlannedExerciseWithName) {
-    val e = item.exercise
+    val e = item.exercise.effective()
     Column {
         Text(item.exerciseName, style = Retro.type.heading)
         MuscleChips(item.effectiveExerciseId, Modifier.padding(vertical = 2.dp))

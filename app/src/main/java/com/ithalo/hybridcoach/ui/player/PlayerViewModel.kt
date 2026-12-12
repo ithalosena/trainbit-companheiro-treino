@@ -1,6 +1,11 @@
 package com.ithalo.hybridcoach.ui.player
 
 import com.ithalo.hybridcoach.core.schedule.Reentry
+import com.ithalo.hybridcoach.core.block.LoadDecision
+import com.ithalo.hybridcoach.core.strength.Prescription
+import com.ithalo.hybridcoach.core.strength.WarmupSet
+import com.ithalo.hybridcoach.core.block.Progression
+import com.ithalo.hybridcoach.core.block.ProgressionRules
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -56,7 +61,11 @@ data class RecordUi(val loadKg: Double, val reps: Int, val timed: Boolean)
 data class NewRecordUi(val exercise: String, val record: RecordUi, val serial: Long)
 
 data class PlayerExercise(val item: PlannedExerciseWithName, val logs: List<SetLogEntity>) {
-    val planned get() = item.exercise
+    /** The prescription being done: the substitute's own after a swap (T12), never the replaced exercise's. */
+    val planned get() = item.exercise.effective()
+
+    /** Sets of the exercise being done now (sets logged before a swap belong to the replaced one). */
+    val ownLogs: List<SetLogEntity> get() = logs.filter { it.exerciseId == item.effectiveExerciseId }
     val totalSets: Int get() = planned.sets + planned.extraSets
     val skipped: Boolean get() = planned.status == "skipped"
     val progress: ExerciseProgress get() = ExerciseProgress(skipped, totalSets, logs.size)
@@ -64,6 +73,9 @@ data class PlayerExercise(val item: PlannedExerciseWithName, val logs: List<SetL
     /** The stopwatch of a timed exercise, as saved in the database. */
     val clock: WorkClock get() = WorkClock(planned.timerAccumulatedMs, planned.timerStartedAt)
 }
+
+/** The session's general warm-up (`warmup` in the plan) with its simple stopwatch. */
+data class WarmupUi(val type: String, val minutes: Int, val note: String?, val elapsed: Int, val running: Boolean)
 
 /** An exercise just postponed, kept for "Desfazer" (the queue before and the postpone count before). */
 data class PostponedUi(val exerciseName: String, val plannedExerciseId: Long, val previousQueue: List<Long>, val previousCount: Int, val previousReason: String?)
@@ -94,7 +106,71 @@ class PlayerViewModel(
     private val speaker: Speaker,
     private val sessionId: Long,
     private val notifier: RestNotifier,
+    /** The load rules with the user's changes (Ajustes > Progressão). */
+    private val rules: suspend () -> ProgressionRules = { ProgressionRules() },
+    /** Ajustes > Progressão > Séries de aquecimento. */
+    private val warmupSetsOn: suspend () -> Boolean = { true },
 ) : ViewModel() {
+    // --- general warm-up (T8): a card before the first exercise, with a stopwatch that only lives on this screen
+    private val warmupClock = MutableStateFlow(WorkClock())
+    private val warmupTick = MutableStateFlow(0L)
+    private val warmupClosed = MutableStateFlow(false)
+    private var warmupJob: Job? = null
+
+    /** Null once a set is logged, or after "Feito"/"Pular", or when the plan has no warm-up. */
+    val warmup: StateFlow<WarmupUi?> = combine(
+        repository.observeSession(sessionId),
+        repository.observeSetLogs(sessionId),
+        warmupClock,
+        warmupTick,
+        warmupClosed,
+    ) { session, logs, clock, now, closed ->
+        val minutes = session?.warmupMinutes
+        if (session == null || minutes == null || closed || logs.isNotEmpty() || session.status != "pending") null
+        else WarmupUi(session.warmupType ?: "other", minutes, session.warmupNote, clock.elapsedSeconds(maxOf(now, System.currentTimeMillis())), clock.running)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun startWarmup() {
+        val now = System.currentTimeMillis()
+        warmupClock.value = warmupClock.value.start(now)
+        warmupJob?.cancel()
+        warmupJob = viewModelScope.launch {
+            while (true) {
+                warmupTick.value = System.currentTimeMillis()
+                val w = warmup.value
+                if (w != null && w.elapsed >= w.minutes * 60 && w.running) {
+                    pauseWarmup()
+                    speaker.speak(CoachLines.WARMUP_DONE)
+                    break
+                }
+                delay(1000)
+            }
+        }
+    }
+
+    fun pauseWarmup() {
+        warmupClock.value = warmupClock.value.pause(System.currentTimeMillis())
+        warmupJob?.cancel()
+    }
+
+    fun closeWarmup() {
+        warmupJob?.cancel()
+        warmupClosed.value = true
+    }
+
+    // --- warm-up sets (T8): the ramp of the current exercise, shown until its first work set or "Pular"
+    private val ramps = MutableStateFlow<Map<Long, List<WarmupSet>>>(emptyMap())
+    private val rampsClosed = MutableStateFlow<Set<Long>>(emptySet())
+
+    fun closeRamp(plannedExerciseId: Long) {
+        rampsClosed.value = rampsClosed.value + plannedExerciseId
+    }
+
+    private val suggestionFlow = MutableStateFlow<LoadDecision?>(null)
+
+    /** "Sugestão: 42,5 kg": the load rule's advice for the set about to be logged; never applied by itself. */
+    val suggestion: StateFlow<LoadDecision?> = suggestionFlow
+
     private val manualIndex = MutableStateFlow<Int?>(null)
     private val inputs = MutableStateFlow(Inputs())
     private val loadHint = MutableStateFlow<Double?>(null)
@@ -162,8 +238,25 @@ class PlayerViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, PlayerUi())
 
+    /** The ramp to show now: the current exercise's, before its first work set. */
+    val currentRamp: StateFlow<Pair<Long, List<WarmupSet>>?> by lazy {
+        combine(ui, ramps, rampsClosed) { u, r, closed ->
+            val ex = u.current ?: return@combine null
+            val id = ex.planned.id
+            r[id]?.takeIf { ex.ownLogs.isEmpty() && id !in closed }?.let { id to it }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }
+
     init {
         viewModelScope.launch { catalog.value = repository.exercises() }
+        viewModelScope.launch {
+            // Ramps follow the queue order and the swaps; recomputed only when those change.
+            repository.observeSessionExercises(sessionId)
+                .distinctUntilChanged { a, b ->
+                    a.map { Triple(it.exercise.id, it.effectiveExerciseId, it.exercise.status) } == b.map { Triple(it.exercise.id, it.effectiveExerciseId, it.exercise.status) }
+                }
+                .collect { items -> ramps.value = if (warmupSetsOn()) runCatching { repository.warmupRamps(items) }.getOrDefault(emptyMap()) else emptyMap() }
+        }
         viewModelScope.launch {
             previousVolumeKg.value = repository.previousSameSessionSets(sessionId)?.let { rows ->
                 WorkoutSummaries.volumeKg(
@@ -251,12 +344,13 @@ class PlayerViewModel(
         val p = ex.planned
         // A comeback after a pause the user accepted (core Reentry) starts the planned loads lighter.
         val cut = Reentry.fromCode(repository.observeSession(sessionId).first()?.reentryApplied)?.strengthLoadCut() ?: 0.0
-        val plannedLoad = if (p.substituteExerciseId == null) p.loadKg?.let { lighter(it, cut) } else null
+        val plannedLoad = p.loadKg?.let { lighter(it, cut) }
         val history = if (plannedLoad == null) repository.lastLoad(ex.item.effectiveExerciseId)?.let { lighter(it, cut) } else null
         val timedTarget = TimedTarget.seconds(p.reps)
         // Timed work (bike, plank) usually has no load: start at 0 kg instead of demanding one.
-        val load = ex.logs.lastOrNull()?.loadKg ?: plannedLoad ?: history ?: if (timedTarget != null) 0.0 else null
+        val load = ex.ownLogs.lastOrNull()?.loadKg ?: plannedLoad ?: history ?: if (timedTarget != null) 0.0 else null
         loadHint.value = history
+        suggestionFlow.value = runCatching { suggest(ex, timedTarget != null) }.getOrNull()
         record.value = repository.bestSet(ex.item.effectiveExerciseId, timed = timedTarget != null)
             ?.let { RecordUi(it.loadKg, it.repsDone, timedTarget != null) }
         // A stopwatch already under way (saved before leaving the screen) shows its time, not the default.
@@ -307,6 +401,27 @@ class PlayerViewModel(
 
     fun onReps(v: String) = inputs.update { it.copy(reps = v.filter(Char::isDigit).take(4)) }
     fun onLoad(v: String) = inputs.update { it.copy(load = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(6)) }
+
+    /** Puts the suggested load in the field (only when the user taps the suggestion). */
+    fun useSuggestion() {
+        suggestionFlow.value?.let { s -> inputs.update { it.copy(load = formatLoad(s.loadKg)) } }
+    }
+
+    /**
+     * At the start of an exercise: the rule on its last two sessions (T10, same rule as the next block's start).
+     * Between sets: from the set just logged. Nothing for timed work or without effort logged.
+     */
+    private suspend fun suggest(ex: PlayerExercise, timed: Boolean): LoadDecision? {
+        if (timed) return null
+        val target = ex.planned.reps
+        val r = rules()
+        val last = ex.ownLogs.lastOrNull()
+        if (last != null) return Progression.nextSet(last.loadKg, last.repsDone, last.rpe, last.failed, target, r)
+        val sessions = repository.recentSessionsOf(ex.item.effectiveExerciseId, sessionId)
+        val decision = Progression.decide(sessions, target, r, consolidation = false) ?: return null
+        // Without effort in the last session the rule only repeats: nothing worth showing.
+        return decision.takeIf { sessions.lastOrNull()?.any { it.rpe != null } == true }
+    }
     fun onFailed(v: Boolean) = inputs.update { it.copy(failed = v) }
     fun onRpe(v: Int?) = inputs.update { it.copy(rpe = v) }
 
@@ -361,7 +476,7 @@ class PlayerViewModel(
                 setNumber = if (same) ex.logs.size + 2 else target.logs.size + 1,
                 totalSets = target.totalSets,
                 target = target.planned.reps,
-                loadKg = if (same) load else target.planned.loadKg.takeIf { target.planned.substituteExerciseId == null },
+                loadKg = if (same) load else target.planned.loadKg,
             )
             val rest = ex.planned.restSeconds
             val announcement = recordLine + CoachLines.afterSet(rest, nextSet, same)
@@ -494,9 +609,20 @@ class PlayerViewModel(
         viewModelScope.launch { repository.skipExercise(ex.planned.id, reason) }
     }
 
-    fun substitute(exerciseId: String, reason: String) {
+    /** Stand-ins for the current exercise when its equipment is busy (T13). */
+    suspend fun standIns(): List<ExerciseEntity> = ui.value.current?.let { repository.standInsFor(it.item) }.orEmpty()
+
+    /** How [exerciseId] would be done in place of the current exercise (for the substitute dialog). */
+    suspend fun prescriptionFor(exerciseId: String): Prescription? {
+        val ex = ui.value.current ?: return null
+        return repository.prescriptionFor(ex.item.exercise, exerciseId, sessionId)
+    }
+
+    /** Swaps in [exerciseId] with its own prescription; [reps] is the target (asked when nothing was known). */
+    fun substitute(exerciseId: String, reason: String, prescription: Prescription, reps: String) {
         val ex = ui.value.current ?: return
-        viewModelScope.launch { repository.substituteExercise(ex.planned.id, exerciseId, reason) }
+        if (ex.clock.running || ex.clock.accumulatedMs > 0) notifier.cancelWorkTimer()
+        viewModelScope.launch { repository.substituteExercise(ex.planned.id, exerciseId, reason, prescription, reps) }
     }
 
     fun addExtraSet() {

@@ -44,6 +44,8 @@ data class AppSettings(
     val introAnimation: Boolean = true,
     /** Which pet: boy, cat, penguin or ghost ([com.ithalo.hybridcoach.ui.avatar.AvatarAssets.CHARACTERS]). */
     val character: String = "boy",
+    /** Warm-up sets before the first heavy exercise of each muscle group (core WarmupSets). */
+    val warmupSets: Boolean = true,
     /** The user's progression rules (core ProgressionRules as JSON); null: the defaults of assets/progression_rules.json. */
     val progressionRules: String? = null,
     /** How the app greets the player; blank = no name. */
@@ -91,6 +93,7 @@ class SettingsRepository(private val context: Context) {
         val ONBOARDING = booleanPreferencesKey("onboarding_done")
         val INTRO = booleanPreferencesKey("intro_animation")
         val CHARACTER = stringPreferencesKey("avatar_character")
+        val WARMUP_SETS = booleanPreferencesKey("warmup_sets")
         val PROGRESSION = stringPreferencesKey("progression_rules")
         val PLAYER_NAME = stringPreferencesKey("player_name")
         val REMINDERS = booleanPreferencesKey("reminders_enabled")
@@ -170,6 +173,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.ONBOARDING] = s.onboardingDone
             p[Keys.INTRO] = s.introAnimation
             p[Keys.CHARACTER] = s.character
+            p[Keys.WARMUP_SETS] = s.warmupSets
             s.progressionRules?.let { p[Keys.PROGRESSION] = it } ?: p.remove(Keys.PROGRESSION)
             p[Keys.PLAYER_NAME] = s.playerName
             p[Keys.REMINDERS] = s.remindersEnabled
@@ -225,6 +229,7 @@ class SettingsRepository(private val context: Context) {
             onboardingDone = p[Keys.ONBOARDING] ?: d.onboardingDone,
             introAnimation = p[Keys.INTRO] ?: d.introAnimation,
             character = p[Keys.CHARACTER] ?: d.character,
+            warmupSets = p[Keys.WARMUP_SETS] ?: d.warmupSets,
             progressionRules = p[Keys.PROGRESSION],
             playerName = p[Keys.PLAYER_NAME] ?: d.playerName,
             remindersEnabled = p[Keys.REMINDERS] ?: d.remindersEnabled,

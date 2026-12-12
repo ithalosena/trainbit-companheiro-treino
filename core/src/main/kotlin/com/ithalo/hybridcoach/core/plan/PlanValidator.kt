@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
@@ -239,7 +240,7 @@ object PlanValidator {
         }
 
         fun session(o: JsonObject, path: String): SessionDef? {
-            unknownFields(o, setOf("day_of_week", "type", "title", "estimated_minutes", "optional", "exercises", "home_exercises", "blocks"), path)
+            unknownFields(o, setOf("day_of_week", "type", "title", "estimated_minutes", "optional", "exercises", "home_exercises", "blocks", "warmup"), path)
             val day = dayOfWeek(o, path)
             val type = string(o, "type", path)
             val title = string(o, "title", path)
@@ -258,12 +259,14 @@ object PlanValidator {
                     }
                     if (arr != null && arr.isEmpty()) error("$path.exercises", "esperado ao menos um exercício")
                     val home = homeExercises(o, path)
+                    val warmup = warmup(o, path)
                     if (day == null || title == null || exercises == null || exercises.size != arr?.size || arr?.isEmpty() != false || home == null) null
-                    else StrengthSessionDef(day, title, minutes, exercises, home, optional)
+                    else StrengthSessionDef(day, title, minutes, exercises, home, optional, warmup)
                 }
                 "run" -> {
                     if (o.containsKey("exercises")) warn("$path.exercises", "sessão de corrida não usa exercises, ignorado")
                     if (o.containsKey("home_exercises")) warn("$path.home_exercises", "sessão de corrida não usa home_exercises, ignorado")
+                    if (o.containsKey("warmup")) warn("$path.warmup", "sessão de corrida aquece com um bloco warmup em blocks, ignorado")
                     val arr = array(o, "blocks", path)
                     val blocks = arr?.mapIndexedNotNull { i, el ->
                         obj(el, "$path.blocks[$i]")?.let { runBlock(it, "$path.blocks[$i]") }
@@ -288,6 +291,50 @@ object PlanValidator {
             return v == true
         }
 
+        /**
+         * Optional `warmup` of a strength session: `{"type": "bike", "minutes": 5, "note": ""}`. Absent or null is
+         * none; an unknown type becomes "other" with a warning; a bad object is a warning and is dropped (the plan
+         * still imports).
+         */
+        fun warmup(o: JsonObject, path: String): WarmupDef? {
+            val el = o["warmup"]
+            if (el == null || el is JsonNull) return null
+            val w = el as? JsonObject
+            val p = "$path.warmup"
+            if (w == null) {
+                warn(p, "esperado um objeto {type, minutes, note}, ignorado")
+                return null
+            }
+            unknownFields(w, setOf("type", "minutes", "note"), p)
+            val minutes = (w["minutes"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+            if (minutes == null || minutes !in 1..30) {
+                warn("$p.minutes", "esperado inteiro de 1 a 30, aquecimento ignorado")
+                return null
+            }
+            val raw = (w["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.lowercase().orEmpty()
+            val type = if (raw in WarmupDef.TYPES) raw else {
+                warn("$p.type", "esperado bike, treadmill, mobility ou other, veio \"$raw\"; usado other")
+                "other"
+            }
+            val note = (w["note"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            return WarmupDef(type, minutes, note)
+        }
+
+        /** Optional `alternatives` of an exercise: up to 2 names; more are dropped with a warning. */
+        fun alternatives(o: JsonObject, path: String): List<String> {
+            val el = o["alternatives"]
+            if (el == null || el is JsonNull) return emptyList()
+            val arr = el as? JsonArray
+            if (arr == null) {
+                warn("$path.alternatives", "esperada uma lista de nomes, ignorado")
+                return emptyList()
+            }
+            val names = arr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf(String::isNotEmpty) }
+            if (names.size != arr.size) warn("$path.alternatives", "só nomes de exercícios contam; o resto foi ignorado")
+            if (names.size > 2) warn("$path.alternatives", "no máximo 2 alternativas; usadas as 2 primeiras")
+            return names.distinct().take(2)
+        }
+
         /** Optional `home_exercises`: absent, null or empty means no home version. Null result means errors. */
         fun homeExercises(o: JsonObject, path: String): List<ExerciseDef>? {
             val el = o["home_exercises"]
@@ -308,7 +355,7 @@ object PlanValidator {
         }
 
         fun exercise(o: JsonObject, path: String): ExerciseDef? {
-            unknownFields(o, setOf("name", "sets", "reps", "load_kg", "rest_seconds", "rpe_target", "notes", "exercise_id", "custom", "justification"), path)
+            unknownFields(o, setOf("name", "sets", "reps", "load_kg", "rest_seconds", "rpe_target", "notes", "exercise_id", "custom", "justification", "alternatives"), path)
             val name = string(o, "name", path)
             val sets = int(o, "sets", path, 1..10)
             val reps = repsField(o, path)
@@ -319,9 +366,10 @@ object PlanValidator {
             val exerciseId = string(o, "exercise_id", path, required = false)?.trim()?.takeIf { it.isNotEmpty() }
             val custom = flag(o, "custom", path)
             val justification = string(o, "justification", path, required = false)?.trim()?.takeIf { it.isNotEmpty() }
+            val alternatives = alternatives(o, path)
             if (name == null || sets == null || reps == null || rest == null) return null
             if (errorsIn(path)) return null
-            return ExerciseDef(name, sets, reps, load, rest, rpe, notes, exerciseId, custom, justification)
+            return ExerciseDef(name, sets, reps, load, rest, rpe, notes, exerciseId, custom, justification, alternatives)
         }
 
         /** reps stays a string ("8", "6-8", "AMRAP", "30s"); a bare number is an error, not coerced. */

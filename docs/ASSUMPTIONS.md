@@ -154,3 +154,63 @@
 - `docs/` virou só anotações de trabalho e é ignorada inteira pelo git. Nada nela é preciso para compilar ou rodar.
 - Saíram de lá: o contrato do JSON para `schema/schema_v1.md`; o guia de troca da arte para `tools/avatar/ARTE.md`; o ícone da loja para `assets_src/store/icon-512.png`.
 - Prévias geradas (folhas do avatar, fotos e GIFs dos exercícios) vão para `build/previews/` (ignorada): `tools/avatar/build.py`, `tools/exercises/build_photos.py` e o `AvatarContactSheetTest` escrevem lá.
+
+## Assinatura do release (2026-11-08)
+- Chave: `C:\dev\chaves\trainbit-release.jks` (PKCS12, RSA 4096, alias `trainbit`, validade 30 anos, CN=TrainBit.exe), fora do projeto. Senha em `C:\dev\chaves\keystore.properties` e na cópia `keystore.properties` da raiz do projeto (ignorada pelo git), que o `app/build.gradle.kts` lê. Sem esse arquivo o release sai sem assinatura.
+- SHA-256 do certificado: ae45c22bcbee3d0c0579875e6dbe77718d6df7c8cdbd8729be9efdb6d313f365.
+- O debug continua com a chave de debug desta máquina (não mudou nada para o app de teste).
+- APKs de release para o GitHub: `G:\Meu Drive\apk\hybrid-coach\release\TrainBit-<versão>.apk`; texto da Release em `docs/releases/v<versão>.md`.
+
+## Treinos extras em casa (0.15.0, 2026-11-09)
+- Pedido dele: extra = treino em casa, tipo bike ou série de abdominais. Questionário (passo "Local, equipamento e extras"): quantos por semana (0, 1 ou 2) e tipos (bike só com "Tenho bike ergométrica", abdominais, alongamento). Nada marcado = a IA escolhe entre os disponíveis.
+- Todos os tipos viram sessão `strength` com `"optional": true`; caminhada ficou de fora (assim os extras nunca entram nos recordes de corrida).
+- Sem extras pedidos, o prompt proíbe sessões `optional`. A regra solta antiga ("quando ajudar") saiu.
+- Resumo do bloco: `adherence` conta só as principais; `extras_planned` e `extras_done` contam os extras; motivos de pular um extra não entram em `skip_reasons`.
+- Sem mudança no banco (o campo `optional` já existia desde a v5).
+
+## T2/T3: sessão de musculação (2026-11-10)
+- "Iniciado" = o treino foi aberto (`startedAt`), não a primeira série: é o que faz o botão virar "Continuar" logo depois de entrar.
+- Cronômetro por tempo: relógio de parede (`System.currentTimeMillis`) salvo no banco, para sobreviver ao processo morto; registrar a série zera o cronômetro daquele exercício na mesma transação.
+- Ir a outro exercício pelas setas não muda a fila; registrar uma série nele, sim (ele passa a ser "o atual" salvo). "Fazer agora" e o toque em PRÓXIMO mudam a fila na hora.
+- Ordem executada e adiamentos entram no resumo como frases em `user_notes` (não como campos novos), para não inchar o JSON.
+- Barra de esforço também no RPE geral do fim do treino (mínimo 1 lá).
+- O bloco de música saiu do rodapé fixo para o topo do conteúdo, para o rodapé caber em tela pequena.
+
+## T5: catálogo de exercícios (2026-11-11)
+- wger (CC-BY-SA) não foi usado: as traduções são minhas, por regras, e ficam marcadas `auto_translated`.
+- O prompt lista só os 61 exercícios do app (nomes revisados), não os 877: a lista inteira passaria de 25 mil caracteres. Os 877 servem para casar o que a IA mandar e para os músculos.
+- "Criar novo" exige grupo muscular; nomes que nem a IA nem o usuário resolveram não existem mais na importação (o botão espera).
+- Volume por músculo: séries (não tonelagem), 1 para principal e 0,5 para secundário, desde segunda-feira.
+- CREDITS.md fica na raiz (a docs/ não vai para o git).
+
+## T6: fechar o bloco (2026-11-11)
+- Estado do bloco é calculado (datas + `closedAt`), não gravado: menos coisa para ficar dessincronizada.
+- "Exercícios principais" = os dois primeiros de cada treino no plano (não há marcação de composto/isolado confiável).
+- O snapshot é gravado com `INSERT OR IGNORE`: fechar de novo devolve o primeiro; é ele que o próximo bloco usa.
+- "Encaixar no próximo" não copia sessões: vira uma instrução no prompt (encaixar o importante na semana 1 sem dobrar o volume).
+- Recordes na tela de fechar: contados no registro de XP do jogo desde o início do bloco.
+- A checagem de continuidade só roda quando o último bloco foi fechado (sem snapshot, sem comparação).
+- Regras de progressão: heurísticas comuns, com aviso na tela de que não são prescrição.
+
+## T7: filas por modalidade e bloco por quantidade de sessões (0.17.0, 2026-11-16)
+- Duas filas (musculação e corrida) por bloco; extras (`optional`) ficam fora das filas e não contam como falta.
+- A data original fica em `plannedDate` (copiada na migração v9 antes de qualquer remarcação); `date` é onde a fila pôs a sessão agora. `sequence` sai da ordem do calendário na importação; não foi criado campo `sequence` no JSON da IA (desnecessário: a ordem das datas já define a fila).
+- Remarcação (core `ModalityQueue.reschedule`): se a primeira pendente de uma modalidade está atrasada, todas as pendentes daquela modalidade andam o mesmo número de dias (mantém o espaçamento do plano, logo a frequência semanal e as ~48 h entre corridas). Nunca duas da mesma modalidade no mesmo dia. Corridas fortes (com tiros ou de 70 min ou mais) ficam a 2 dias uma da outra; uma corrida forte remarcada não cai na véspera de um treino de pernas (quadríceps, posterior de coxa ou glúteos como músculo principal).
+- Roda ao abrir o app, ao abrir a tela Hoje e depois de concluir, pular, desfazer ou remarcar. É idempotente.
+- Concluir: a sessão passa para a data em que foi feita e guarda `daysLate`. Marcar como feita uma sessão antiga no histórico mantém a data dela.
+- Status continuam `pending`, `done`, `skipped` (equivalem a PENDENTE, FEITA, PULADA_COM_MOTIVO). "Pular de vez" exige um motivo (lesão, doença, viagem, prova, outro) e avisa que a sessão sai da fila.
+- Fim do bloco: "Faltam X sessões" quando restam cerca de 20% (mínimo 1). Teto: 1,5 vez a duração planejada; passado o teto com pendentes, o aviso propõe encerrar e levar as pendentes (a escolha de levar já existia no fechamento). O teto e os 20% são constantes no core (não entraram nos Ajustes nesta rodada).
+- Modo prova: com data de prova no questionário e antes dela, nada desliza (o calendário prevalece).
+- Retomada: dias desde a última sessão feita da modalidade (no bloco ou nos anteriores; sem nenhuma, desde o início do bloco). Faixas 0-7, 8-14, 15-28, 29-56, mais de 56. O app propõe na tela Hoje e o usuário aplica ou segue o plano; a resposta fica na sessão (`reentryApplied`). Musculação: aplicar reduz a carga sugerida no player (7,5% em 15-28 dias, 15% em 29 dias ou mais), arredondada a 0,5 kg. Corrida: a proposta é texto (o player não encurta a corrida sozinho). Mais de 56 dias: "Retomar o bloco" ou "Gerar treino novo" (vai para Fechar o bloco).
+- Chamas semanais: contam pela data em que a sessão foi feita (a sessão atrasada vai para o dia feito), então contam na semana em que foi feita.
+- Antes de qualquer migração o app guarda uma cópia do banco em `files/pre-migration-v<antiga>.db`.
+
+## Rodada 2: T8 a T13 (0.18.0, 2026-12-01)
+- **T11 (fila com dados reais):** coberto por `QueueScenarioTest` (3 dias sem musculação, filas independentes, faixa 0-7 sem retomada, progresso parado ao deslizar, sessão iniciada, virada de semana e de mês, chamas). Duas divergências corrigidas: a "semana perfeita" passou a ser julgada pela semana planejada (antes, a sessão perdida saía da semana e a semana virava perfeita) e as missões semanais medem a semana pelo que foi planejado nela (a atrasada não aumenta a meta). O progresso "x/y" deixa de fora as sessões puladas de vez.
+- **T8 (aquecimento):** a bike sumiu porque o prompt só falava de bike "em casa" e como opção ("você pode"); o importador não descartava nada. Agora há `warmup` opcional na sessão de musculação (`type` bike/treadmill/mobility/other, `minutes` 1-30, `note`); tipo desconhecido vira other com aviso; minutos fora da faixa só geram aviso e o aquecimento é ignorado (o plano importa). Corrida segue com o bloco `warmup` em `blocks`. O cartão no player tem cronômetro simples que não sobrevive a fechar o app (é só um guia).
+- **Séries de aquecimento:** primeiro exercício de cada músculo principal (catálogo), só se pesado (alvo de até 8 repetições ou carga de 72% ou mais do máximo estimado por Epley). Rampa 45% x 8, 65% x 5, 82% x 3, arredondada para baixo (barra 2,5 kg e no mínimo 20 kg; halteres e kettlebell 2 kg; máquina e cabo 5 kg); menos de 2 séries distintas = sem rampa. Não são registradas, então ficam fora de volume, esforço, recordes, progressão, XP e chamas. Liga e desliga em Ajustes > Progressão.
+- **T9 (música):** o `MediaBar` tinha saído do rodapé fixo na reforma do T3 e ido para o topo do conteúdo que rola. Voltou ao rodapé, acima do recorde. Na corrida já estava junto dos botões de pausa.
+- **T10 (sugestão de carga):** uma função só (`Progression.rule`) para o treino e para a partida do próximo bloco. Mudança na regra do T6b: sem esforço registrado a carga se repete (antes subia se todas as séries chegavam ao topo); esforço até 6 com as repetições mínimas sobe um passo (até 4, dois passos); 7-8 sobe só no topo da faixa, senão mantém e busca repetições; 9 mantém; 10, falha ou repetições abaixo do mínimo repete, e duas sessões seguidas assim reduzem 5%. Entre séries: esforço 10 ou falha, próxima 5% mais leve (pelo menos um passo); esforço até 6, um passo acima. Faixas em progression_rules.json e em Ajustes > Progressão. A sugestão aparece como texto; tocar preenche a carga.
+- **T12 (substituir):** a troca grava a prescrição do exercício novo (`subSets`, `subReps`, `subLoadKg`, `subRestSeconds`, nota vazia) e para e zera o cronômetro. Origem: última sessão do exercício novo; senão padrão do catálogo pelo tipo (tempo 30 s, cardio 1 x 10 min, força com as repetições do original ou 10); senão pergunta as repetições. Séries já registradas no exercício antigo ficam e contam nas séries feitas; o aviso aparece antes de trocar. Recorde, alvo e tipo vêm do novo. O histórico e o resumo trazem "Substituiu X por Y (3 × 15 reps)".
+- **T13 (alternativas):** `alternatives` opcional por exercício (até 2 nomes; mais que 2 vira aviso e ficam os 2 primeiros), casadas pelo catálogo como qualquer nome (aparecem na prévia se não casarem). Ao adiar o exercício atual com "Equipamento ocupado", o diálogo oferece "Substituir em vez de adiar" com as alternativas do plano; sem elas, até 3 do catálogo com o mesmo músculo principal e tipo e outro equipamento (nomes revisados primeiro). A carga não é convertida: sem histórico, o player pede a carga.
+- **Banco v10:** só acrescenta colunas (aquecimento na sessão, prescrição do substituto e alternativas no exercício).

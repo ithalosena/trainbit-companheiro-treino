@@ -117,7 +117,7 @@ class ImportViewModel(private val repository: PlanRepository, private val settin
                     } else {
                         val catalog = repository.catalog()
                         val defs = doc.weeks.flatMap { it.sessions }.filterIsInstance<StrengthSessionDef>().flatMap { it.exercises + it.homeExercises }
-                        val names = defs.map { it.name }.distinct()
+                        val names = (defs.map { it.name } + defs.flatMap { it.alternatives }).distinct()
                         // Same rule as the import: the id from the prompt's list, then the name (exact, any order, very similar).
                         val matched = names.mapNotNull { n ->
                             val byId = defs.filter { it.name == n }.firstNotNullOfOrNull { d -> d.exerciseId?.let { catalog.byId(it) } }

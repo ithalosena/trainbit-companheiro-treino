@@ -49,7 +49,16 @@ data class StrengthSessionDef(
     /** Optional at-home version of the same workout (`home_exercises`); empty when absent. */
     val homeExercises: List<ExerciseDef> = emptyList(),
     override val optional: Boolean = false,
+    /** Optional general warm-up before the first exercise (`warmup`). */
+    val warmup: WarmupDef? = null,
 ) : SessionDef
+
+/** General warm-up of a strength session: [type] is "bike", "treadmill", "mobility" or "other". */
+data class WarmupDef(val type: String, val minutes: Int, val note: String = "") {
+    companion object {
+        val TYPES = listOf("bike", "treadmill", "mobility", "other")
+    }
+}
 
 data class RunSessionDef(
     override val dayOfWeek: DayOfWeek,
@@ -73,6 +82,8 @@ data class ExerciseDef(
     val custom: Boolean = false,
     /** Why a load is above the suggested start of the previous block (short text). */
     val justification: String? = null,
+    /** Up to two stand-ins (same muscle or movement, other equipment) for when the equipment is busy. */
+    val alternatives: List<String> = emptyList(),
 )
 
 enum class RunBlockKind { WARMUP, STEADY, INTERVAL, RECOVERY, COOLDOWN }

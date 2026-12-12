@@ -8,5 +8,8 @@
   "min_adherence_pct": 60,
   "long_pause_days": 14,
   "max_accessory_swap_pct": 33,
-  "load_jump_warn_pct": 10
+  "load_jump_warn_pct": 10,
+  "easy_rpe": 6,
+  "very_easy_rpe": 4,
+  "next_set_drop_pct": 5
 }

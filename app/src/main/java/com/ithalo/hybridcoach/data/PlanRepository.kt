@@ -74,6 +74,13 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import com.ithalo.hybridcoach.core.schedule.Modality
+import com.ithalo.hybridcoach.core.strength.Prescription
+import com.ithalo.hybridcoach.core.strength.RampInput
+import com.ithalo.hybridcoach.core.exercises.StandIns
+import com.ithalo.hybridcoach.core.strength.WarmupSet
+import com.ithalo.hybridcoach.core.strength.WarmupSets
+import com.ithalo.hybridcoach.core.block.Progression
+import com.ithalo.hybridcoach.core.strength.Substitution
 import com.ithalo.hybridcoach.core.schedule.ModalityQueue
 import com.ithalo.hybridcoach.core.schedule.QueueSession
 import com.ithalo.hybridcoach.core.schedule.Reentry
@@ -204,7 +211,9 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
         db.withTransaction {
             val exerciseIds = HashMap<String, String>()
             val defs = doc.weeks.flatMap { it.sessions }.filterIsInstance<StrengthSessionDef>().flatMap { it.exercises + it.homeExercises }
-            for ((name, sameName) in defs.groupBy { it.name }) {
+            // Stand-ins (`alternatives`) are matched like any exercise name, so they show up in the preview too.
+            for (name in (defs.map { it.name } + defs.flatMap { it.alternatives }).distinct()) {
+                val sameName = defs.filter { it.name == name }
                 // The user's choice in the preview, then the id from the prompt's list, then the name.
                 val known = sameName.firstNotNullOfOrNull { d -> d.exerciseId?.let { catalog.byId(it) } } ?: catalog.resolve(name)
                 exerciseIds[name] = when (val r = resolutions[name]) {
@@ -255,6 +264,9 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
                         estimatedMinutes = session.estimatedMinutes,
                         optional = session.optional,
                         sequence = sequence,
+                        warmupType = (session as? StrengthSessionDef)?.warmup?.type,
+                        warmupMinutes = (session as? StrengthSessionDef)?.warmup?.minutes,
+                        warmupNote = (session as? StrengthSessionDef)?.warmup?.note?.takeIf { it.isNotEmpty() },
                     ),
                 )
                 when (session) {
@@ -272,6 +284,8 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
                                 rpeTarget = e.rpeTarget,
                                 notes = e.notes,
                                 variant = variant,
+                                alternatives = e.alternatives.mapNotNull { exerciseIds[it] }.filter { it != exerciseIds[e.name] }.distinct()
+                                    .takeIf { it.isNotEmpty() }?.joinToString(","),
                             )
                         }
                         dao.insertPlannedExercises(rows(session.exercises, VARIANT_GYM) + rows(session.homeExercises, VARIANT_HOME))
@@ -430,6 +444,54 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
 
     suspend fun deleteSetLog(id: Long) = dao.deleteSetLog(id)
 
+    /**
+     * Warm-up ramps of a workout (core WarmupSets), by planned exercise id, for [items] in the order they will be
+     * done: main muscle and equipment from the catalog, work load from the plan (or the last one used), estimated
+     * max from the best set.
+     */
+    suspend fun warmupRamps(items: List<PlannedExerciseWithName>): Map<Long, List<WarmupSet>> = withContext(Dispatchers.IO) {
+        val cat = catalog()
+        val inputs = items.filter { it.exercise.status != "skipped" }.map { item ->
+            val p = item.exercise.effective()
+            val id = item.effectiveExerciseId
+            val entry = cat.byId(id)
+            val best = dao.bestSetByLoad(id)
+            RampInput(
+                key = item.exercise.id,
+                primaryMuscle = entry?.primary?.firstOrNull(),
+                workKg = p.loadKg ?: dao.lastLoad(id),
+                target = p.reps,
+                equipment = entry?.equipment,
+                estimatedMaxKg = best?.let { Progression.epley(it.loadKg, it.repsDone) },
+            )
+        }
+        WarmupSets.forSession(inputs)
+    }
+
+    /** Stand-ins for [item] when its equipment is busy (core StandIns): the plan's alternatives, else the catalog's. */
+    suspend fun standInsFor(item: PlannedExerciseWithName): List<ExerciseEntity> = withContext(Dispatchers.IO) {
+        val cat = catalog()
+        val current = cat.byId(item.effectiveExerciseId) ?: return@withContext emptyList()
+        val planned = item.exercise.alternativeIds.mapNotNull { cat.byId(it) }
+        StandIns.suggest(current, planned, cat.entries).map { ExerciseEntity(it.id, it.canonicalName) }
+    }
+
+    /** The last two other sessions of [exerciseId], oldest first, each its sets: what the load rule reads. */
+    suspend fun recentSessionsOf(exerciseId: String, excludeSessionId: Long): List<List<BlockSet>> = withContext(Dispatchers.IO) {
+        dao.setLogRowsForExercise(exerciseId, excludeSessionId)
+            .groupBy { it.log.sessionId }.values
+            .sortedBy { rows -> rows.first().log.timestamp }
+            .takeLast(2)
+            .map { rows ->
+                rows.map { r ->
+                    BlockSet(
+                        r.log.exerciseId, r.exerciseName, r.log.sessionId, LocalDate.parse(r.sessionDate), r.log.repsDone, r.log.loadKg,
+                        r.log.failed, r.log.rpe, r.plannedReps.orEmpty(), TimedTarget.isTimed(r.plannedReps.orEmpty()),
+                    )
+                }
+            }
+    }
+
     /** The workout was opened: from now on it is "started" (Continuar) until finished. */
     suspend fun markStarted(sessionId: Long) {
         dao.markSessionStarted(sessionId, System.currentTimeMillis())
@@ -446,7 +508,20 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
     suspend fun bestSet(exerciseId: String, timed: Boolean): SetLogEntity? =
         if (timed) dao.bestSetByTime(exerciseId) else dao.bestSetByLoad(exerciseId)
     suspend fun skipExercise(id: Long, reason: String) = dao.skipExercise(id, reason.trim())
-    suspend fun substituteExercise(id: Long, exerciseId: String, reason: String) = dao.substituteExercise(id, exerciseId, reason.trim())
+    /**
+     * How [exerciseId] would be done in place of [planned] (core Substitution): its last session, else the catalog
+     * default for its kind, else reps unknown (asked to the user).
+     */
+    suspend fun prescriptionFor(planned: PlannedExerciseEntity, exerciseId: String, sessionId: Long): Prescription = withContext(Dispatchers.IO) {
+        val last = recentSessionsOf(exerciseId, sessionId).lastOrNull()
+        Substitution.prescribe(planned.sets, planned.reps, planned.restSeconds, last, libraryById[exerciseId]?.kind)
+    }
+
+    /** Swaps [exerciseId] in for the planned exercise [id] with the prescription [p] ([reps] given by the user when asked). */
+    suspend fun substituteExercise(id: Long, exerciseId: String, reason: String, p: Prescription, reps: String) {
+        ensureExercise(exerciseId)
+        dao.substituteExercise(id, exerciseId, reason.trim(), p.sets, reps, p.loadKg, p.restSeconds)
+    }
     suspend fun addExtraSet(id: Long) = dao.addExtraSet(id)
 
     /** Set by the app container: told after a session was finished (true for a run), to cheer the avatar on. */
@@ -676,7 +751,10 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
         for (e in exercises) {
             val item = e.exercise
             if (item.status == "skipped") notes += "Pulou ${e.originalName}" + reasonSuffix(item.skipReason)
-            if (item.substituteExerciseId != null) notes += "Substituiu ${e.originalName} por ${e.exerciseName}" + reasonSuffix(item.substituteReason)
+            if (item.substituteExerciseId != null) {
+                val how = item.subReps?.let { " (${item.subSets ?: item.sets} × ${TimedTarget.seconds(it)?.let(TimedTarget::format) ?: "$it reps"})" }.orEmpty()
+                notes += "Substituiu ${e.originalName} por ${e.exerciseName}$how" + reasonSuffix(item.substituteReason)
+            }
             if (item.postponeCount > 0) notes += "Adiou ${e.exerciseName} no treino" + reasonSuffix(item.postponeReason)
             if (item.pain) notes += "Sentiu dor em ${e.exerciseName}" + reasonSuffix(item.painNote)
         }
@@ -738,6 +816,7 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
                     done = s.status == SessionStatus.DONE.value,
                     skipped = s.status == SessionStatus.SKIPPED.value,
                     rpe = s.rpe,
+                    plannedDate = runCatching { LocalDate.parse(s.plannedDate) }.getOrNull() ?: date,
                 )
             },
             sets = dao.gameSets().mapNotNull { r ->

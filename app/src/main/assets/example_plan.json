@@ -18,8 +18,9 @@
           "type": "strength",
           "title": "Superiores",
           "estimated_minutes": 60,
+          "warmup": { "type": "bike", "minutes": 5, "note": "Leve, só para aquecer" },
           "exercises": [
-            { "name": "Supino reto com barra", "sets": 4, "reps": "6-8", "load_kg": 40, "rest_seconds": 120, "rpe_target": 8, "notes": "" },
+            { "name": "Supino reto com barra", "sets": 4, "reps": "6-8", "load_kg": 40, "rest_seconds": 120, "rpe_target": 8, "notes": "", "alternatives": ["Supino reto com halteres", "Flexão de braço"] },
             { "name": "Remada curvada com barra", "sets": 4, "reps": "8", "load_kg": null, "rest_seconds": 90, "rpe_target": 8, "notes": "Escolha a carga na hora" },
             { "name": "Desenvolvimento com halteres", "sets": 3, "reps": "10", "load_kg": 12, "rest_seconds": 90, "rpe_target": 7, "notes": "" },
             { "name": "Prancha", "sets": 3, "reps": "30s", "load_kg": null, "rest_seconds": 60, "rpe_target": null, "notes": "" }
@@ -70,6 +71,7 @@
           "type": "strength",
           "title": "Superiores",
           "estimated_minutes": 60,
+          "warmup": { "type": "bike", "minutes": 5, "note": "Leve, só para aquecer" },
           "exercises": [
             { "name": "Supino reto com barra", "sets": 4, "reps": "6-8", "load_kg": 42.5, "rest_seconds": 120, "rpe_target": 8, "notes": "" },
             { "name": "Remada curvada com barra", "sets": 4, "reps": "8", "load_kg": null, "rest_seconds": 90, "rpe_target": 8, "notes": "" },

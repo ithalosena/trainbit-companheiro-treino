@@ -67,6 +67,10 @@ data class PlannedSessionEntity(
     val gapDaysAtStart: Int? = null,
     /** Comeback after a pause (core Reentry code) the user accepted for this session, or "declined". */
     val reentryApplied: String? = null,
+    /** General warm-up before the session (`warmup` in the plan): "bike", "treadmill", "mobility" or "other". */
+    val warmupType: String? = null,
+    val warmupMinutes: Int? = null,
+    val warmupNote: String? = null,
 )
 
 @Entity(
@@ -104,7 +108,31 @@ data class PlannedExerciseEntity(
     /** The user felt pain in this exercise in this workout, with a short note. */
     val pain: Boolean = false,
     val painNote: String? = null,
-)
+    /**
+     * The substitute's own prescription (set when [substituteExerciseId] is): sets, target ("12", "30s"), load,
+     * rest and notes of the new exercise, so nothing of the replaced one (timer, "cada lado", record) carries over.
+     */
+    val subSets: Int? = null,
+    val subReps: String? = null,
+    val subLoadKg: Double? = null,
+    val subRestSeconds: Int? = null,
+    val subNotes: String? = null,
+    /** Up to two stand-ins from the plan (`alternatives`), as exercise ids separated by commas. */
+    val alternatives: String? = null,
+) {
+    /** What is being done now: the substitute's prescription when the exercise was swapped, else the plan's. */
+    fun effective(): PlannedExerciseEntity = if (substituteExerciseId == null || subReps == null) this else copy(
+        sets = subSets ?: sets,
+        reps = subReps,
+        loadKg = subLoadKg,
+        restSeconds = subRestSeconds ?: restSeconds,
+        notes = subNotes.orEmpty(),
+        rpeTarget = null,
+    )
+
+    /** The plan's stand-ins as ids. */
+    val alternativeIds: List<String> get() = alternatives?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+}
 
 @Entity(
     foreignKeys = [

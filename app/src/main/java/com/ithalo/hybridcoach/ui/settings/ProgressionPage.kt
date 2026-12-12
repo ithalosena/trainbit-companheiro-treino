@@ -11,6 +11,7 @@ import com.ithalo.hybridcoach.core.block.ProgressionRules
 import com.ithalo.hybridcoach.data.AppSettings
 import com.ithalo.hybridcoach.ui.player.formatKg
 import com.ithalo.hybridcoach.ui.common.HelpText
+import com.ithalo.hybridcoach.ui.common.SwitchRow
 import com.ithalo.hybridcoach.ui.common.IntStepper
 import com.ithalo.hybridcoach.ui.common.SectionTitle
 import com.ithalo.hybridcoach.ui.common.appContainer
@@ -28,12 +29,17 @@ fun ProgressionPage(s: AppSettings, update: ((AppSettings) -> AppSettings) -> Un
     fun set(next: ProgressionRules) = update { it.copy(progressionRules = next.toJson()) }
     HelpText(stringResource(R.string.prog_intro))
     SectionTitle(stringResource(R.string.prog_strength))
+    SwitchRow(stringResource(R.string.prog_warmup_sets), s.warmupSets) { v -> update { it.copy(warmupSets = v) } }
+    HelpText(stringResource(R.string.prog_warmup_sets_help))
     // Loads in half kilos.
     IntStepper(stringResource(R.string.prog_increment), (r.incrementKg * 2).toInt(), 1..20, format = { formatKg(it / 2.0) + " kg" }) { set(r.copy(incrementKg = it / 2.0)) }
     IntStepper(stringResource(R.string.prog_small_increment), (r.smallIncrementKg * 2).toInt(), 1..10, format = { formatKg(it / 2.0) + " kg" }) { set(r.copy(smallIncrementKg = it / 2.0)) }
     IntStepper(stringResource(R.string.prog_heavy_from), r.heavyFromKg.toInt(), 5..60, step = 5, suffix = " kg") { set(r.copy(heavyFromKg = it.toDouble())) }
     IntStepper(stringResource(R.string.prog_max_rpe), r.maxRpeToIncrease.toInt(), 6..10) { set(r.copy(maxRpeToIncrease = it.toDouble())) }
     IntStepper(stringResource(R.string.prog_reduce), r.reduceAfterFailuresPct, 0..20, suffix = "%") { set(r.copy(reduceAfterFailuresPct = it)) }
+    IntStepper(stringResource(R.string.prog_easy_rpe), r.easyRpe, 3..8) { set(r.copy(easyRpe = it, veryEasyRpe = minOf(r.veryEasyRpe, it - 1))) }
+    IntStepper(stringResource(R.string.prog_next_drop), r.nextSetDropPct, 0..15, suffix = "%") { set(r.copy(nextSetDropPct = it)) }
+    HelpText(stringResource(R.string.prog_suggestion_help))
     SectionTitle(stringResource(R.string.prog_run))
     IntStepper(stringResource(R.string.prog_run_increase), r.maxWeeklyRunIncreasePct, 5..30, suffix = "%") { set(r.copy(maxWeeklyRunIncreasePct = it)) }
     HelpText(stringResource(R.string.prog_run_help))

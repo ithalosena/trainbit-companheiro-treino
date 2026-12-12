@@ -57,8 +57,10 @@ object GameEngine {
         val runsBySession = facts.runs.filter { it.sessionId in doneIds }.groupBy { it.sessionId }
 
         // Day-level events that are not sessions.
-        val perfectWeekDates = facts.sessions.groupBy { monday(it.date) }.values
-            .filter { week -> week.size >= 2 && week.all { it.done && !it.skipped } }
+        // A perfect week is judged by the plan's week: a missed session that slid to the next week still counts
+        // against the week it was planned in (each one done within its planned week).
+        val perfectWeekDates = facts.sessions.groupBy { monday(it.plannedDate) }.values
+            .filter { week -> week.size >= 2 && week.all { it.done && !it.skipped && monday(it.date) == monday(it.plannedDate) } }
             .map { week -> week.maxOf { it.date } }
             .filter { !it.isAfter(today) }
         val blockFinishes = facts.plans.mapNotNull { plan -> blockFinish(plan, sessions, today)?.let { plan to it } }
@@ -70,7 +72,8 @@ object GameEngine {
         val days = (sessions.map { it.date } + perfectWeekDates + finishDates + summaryDates + listOfNotNull(questionnaireDate))
             .toSortedSet()
 
-        val weekPlans = facts.sessions.groupBy { monday(it.date) }.mapValues { (_, list) ->
+        // Missions measure the week against what was planned for it; a late session does not raise the target.
+        val weekPlans = facts.sessions.groupBy { monday(it.plannedDate) }.mapValues { (_, list) ->
             WeekPlan(list.size, list.count { it.kind == SessionKind.RUN }, list.count { it.kind == SessionKind.STRENGTH })
         }
         val weeks = HashMap<LocalDate, WeekProgress>()

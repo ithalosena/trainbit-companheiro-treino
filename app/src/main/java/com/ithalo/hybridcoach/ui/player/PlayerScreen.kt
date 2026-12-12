@@ -25,6 +25,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.ithalo.hybridcoach.HybridCoachApp
+import com.ithalo.hybridcoach.core.strength.Prescription
+import com.ithalo.hybridcoach.core.strength.WarmupSet
+import com.ithalo.hybridcoach.core.block.Progression
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,7 +112,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 
 @Composable
 fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
-    val vm = appContextViewModel { repository, app -> PlayerViewModel(repository, Speaker(app), sessionId, RestNotifier(app)) }
+    val vm = appContextViewModel { repository, app ->
+        val settings = (app as HybridCoachApp).container.settings
+        PlayerViewModel(
+            repository, Speaker(app), sessionId, RestNotifier(app),
+            rules = { repository.progressionRules(settings.current().progressionRules) },
+            warmupSetsOn = { settings.current().warmupSets },
+        )
+    }
     val ui by vm.ui.collectAsStateWithLifecycle()
 
     // The rest countdown lives in a notification; ask once (Android 13+) so it can show.
@@ -128,6 +139,8 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
     // Which exercise the postpone dialog is for (null: the current one).
     var postponeIndex by remember { mutableStateOf<Int?>(null) }
     var confetti by remember { mutableIntStateOf(0) }
+    // Stand-ins offered when the equipment is busy, carried from the postpone dialog to the substitute one.
+    var standIns by remember { mutableStateOf<List<ExerciseEntity>>(emptyList()) }
 
     ScreenScaffold(
         ui.session?.title ?: stringResource(R.string.player_title),
@@ -157,7 +170,6 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
         ScreenColumn {
             if (!ui.voiceAvailable && ui.voiceOn) InfoCard(stringResource(R.string.player_voice_missing))
-            if (ui.current != null) MediaBar()
 
             val current = ui.current
             if (current == null) {
@@ -175,7 +187,11 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
                     onUndo = vm::undoLast,
                 )
             } else {
+                val warmup by vm.warmup.collectAsStateWithLifecycle()
+                warmup?.let { WarmupCard(it, onStart = vm::startWarmup, onPause = vm::pauseWarmup, onClose = vm::closeWarmup) }
                 ExerciseHeader(ui, current, onGoTo = vm::goTo, onPostpone = { dialog = PlayerDialog.Postpone })
+                val ramp by vm.currentRamp.collectAsStateWithLifecycle()
+                ramp?.let { (id, sets) -> RampCard(sets, onClose = { vm.closeRamp(id) }) }
                 ui.newRecord?.let { rec ->
                     LaunchedEffect(rec.serial) { confetti++ }
                     NewRecordWindow(rec, onDismiss = vm::dismissRecord)
@@ -217,16 +233,25 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
             PlayerDialog.Postpone -> {
                 val index = postponeIndex ?: ui.currentIndex
                 val name = index?.let { ui.exercises.getOrNull(it) }?.item?.exerciseName.orEmpty()
+                val isCurrent = index != null && index == ui.currentIndex
+                var found by remember { mutableStateOf<List<ExerciseEntity>>(emptyList()) }
+                LaunchedEffect(index) { found = if (isCurrent) vm.standIns() else emptyList() }
                 PostponeDialog(
                     exerciseName = name,
                     onConfirm = { reason -> index?.let { vm.postpone(it, reason) }; postponeIndex = null; dialog = null },
                     onDismiss = { postponeIndex = null; dialog = null },
+                    standIns = found,
+                    onSubstitute = if (isCurrent) ({ standIns = found; postponeIndex = null; dialog = PlayerDialog.Substitute }) else null,
                 )
             }
             PlayerDialog.Substitute -> SubstituteDialog(
                 exercises = ui.catalog,
-                onConfirm = { id, reason -> vm.substitute(id, reason); dialog = null },
-                onDismiss = { dialog = null },
+                hasLogs = ui.current?.ownLogs?.isNotEmpty() == true,
+                prescriptionFor = vm::prescriptionFor,
+                onConfirm = { id, reason, p, reps -> vm.substitute(id, reason, p, reps); standIns = emptyList(); dialog = null },
+                onDismiss = { standIns = emptyList(); dialog = null },
+                suggested = standIns,
+                initialReason = if (standIns.isNotEmpty()) stringResource(R.string.player_postpone_busy) else "",
             )
             null -> Unit
         }
@@ -354,7 +379,7 @@ private fun ExerciseHeader(
         val target = buildList {
             val seconds = TimedTarget.seconds(p.reps)
             add(if (seconds != null) TimedTarget.format(seconds) else stringResource(R.string.player_target_reps, p.reps))
-            if (p.substituteExerciseId == null) p.loadKg?.let { add("${formatKg(it)} kg") }
+            p.loadKg?.let { add("${formatKg(it)} kg") }
             p.rpeTarget?.let { add("esforço $it") }
             add(stringResource(R.string.session_rest, p.restSeconds))
         }
@@ -457,6 +482,16 @@ private fun SetInputs(ui: PlayerUi, vm: PlayerViewModel) {
     if (timer == null && ui.current?.planned?.loadKg == null && inputs.loadValue == null) {
         Text(stringResource(R.string.player_ask_load), style = Retro.type.bodySmall, color = c.danger)
     }
+    // The effort-based suggestion (T10): a discreet line; tapping it fills the load, nothing changes on its own.
+    val suggestion by vm.suggestion.collectAsStateWithLifecycle()
+    suggestion?.takeIf { timer == null && it.loadKg > 0.0 }?.let { s ->
+        Text(
+            stringResource(R.string.player_suggestion, formatKg(s.loadKg), s.rule),
+            Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.player_suggestion_use)) { vm.useSuggestion() },
+            style = Retro.type.bodySmall,
+            color = c.inkSoft,
+        )
+    }
     SwitchRow(stringResource(R.string.player_failed), inputs.failed, vm::onFailed)
 }
 
@@ -468,6 +503,8 @@ private fun SetInputs(ui: PlayerUi, vm: PlayerViewModel) {
 private fun LogBar(ui: PlayerUi, vm: PlayerViewModel, postponed: PostponedUi?) {
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         postponed?.let { PostponedLine(it, onUndo = vm::undoPostpone, onDismiss = vm::dismissPostponed) }
+        // Music sits in the fixed bar (it scrolled away when it was at the top of the page).
+        MediaBar()
         RecordLine(ui.record)
         EffortBar(EffortScale.position(ui.inputs.rpe), onChange = { vm.onRpe(EffortScale.stored(it)) })
         RetroRewardButton(
@@ -662,7 +699,7 @@ private fun NextExercise(ui: PlayerUi, onGoTo: (Int) -> Unit) {
     val p = ex.planned
     val target = buildList {
         add("${ex.totalSets - ex.logs.size} × " + (TimedTarget.seconds(p.reps)?.let { TimedTarget.format(it) } ?: p.reps))
-        if (p.substituteExerciseId == null) p.loadKg?.let { add("${formatKg(it)} kg") }
+        p.loadKg?.let { add("${formatKg(it)} kg") }
     }.joinToString(" · ")
     Row(
         Modifier.fillMaxWidth().clickable { onGoTo(next) }.padding(vertical = 4.dp),
@@ -803,23 +840,44 @@ private fun ReasonDialog(title: String, onConfirm: (String) -> Unit, onDismiss: 
 }
 
 @Composable
-private fun SubstituteDialog(exercises: List<ExerciseEntity>, onConfirm: (String, String) -> Unit, onDismiss: () -> Unit) {
+private fun SubstituteDialog(
+    exercises: List<ExerciseEntity>,
+    hasLogs: Boolean,
+    prescriptionFor: suspend (String) -> Prescription?,
+    onConfirm: (String, String, Prescription, String) -> Unit,
+    onDismiss: () -> Unit,
+    /** Stand-ins offered first (the plan's alternatives or the catalog's, T13), and the reason already chosen. */
+    suggested: List<ExerciseEntity> = emptyList(),
+    initialReason: String = "",
+) {
     val c = Retro.colors
     var query by remember { mutableStateOf("") }
-    var reason by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf(initialReason) }
     var selected by remember { mutableStateOf<ExerciseEntity?>(null) }
-    val filtered = remember(query, exercises) {
+    var prescription by remember { mutableStateOf<Prescription?>(null) }
+    var reps by remember { mutableStateOf("") }
+    LaunchedEffect(selected?.id) {
+        prescription = null
+        val id = selected?.id ?: return@LaunchedEffect
+        val p = prescriptionFor(id)
+        prescription = p
+        reps = p?.reps.orEmpty()
+    }
+    val filtered = remember(query, exercises, suggested) {
         val q = ExerciseCatalog.normalize(query)
-        exercises.filter { q.isEmpty() || ExerciseCatalog.normalize(it.canonicalName).contains(q) }
+        val ids = suggested.map { it.id }.toSet()
+        suggested + exercises.filter { it.id !in ids && (q.isEmpty() || ExerciseCatalog.normalize(it.canonicalName).contains(q)) }
     }
     RetroDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.player_substitute_title),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hasLogs) Text(stringResource(R.string.player_substitute_has_sets), style = Retro.type.bodySmall, color = c.danger)
                 LabeledTextField(stringResource(R.string.session_skip_reason), reason, { reason = it })
                 LabeledTextField(stringResource(R.string.import_map_search), query, { query = it })
-                LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                if (suggested.isNotEmpty()) Text(stringResource(R.string.player_substitute_suggested), style = Retro.type.label, color = c.inkSoft)
+                LazyColumn(Modifier.heightIn(max = 220.dp)) {
                     items(filtered, key = { it.id }) { exercise ->
                         val isSelected = exercise == selected
                         Box(
@@ -838,15 +896,70 @@ private fun SubstituteDialog(exercises: List<ExerciseEntity>, onConfirm: (String
                         }
                     }
                 }
+                prescription?.let { p ->
+                    // The new exercise's own prescription; with nothing known, the reps are asked here.
+                    val known = p.reps
+                    if (known == null) {
+                        LabeledTextField(stringResource(R.string.player_substitute_ask_reps), reps, { reps = it.take(8) })
+                    } else {
+                        val target = TimedTarget.seconds(known)?.let(TimedTarget::format) ?: stringResource(R.string.player_target_reps, known)
+                        val load = p.loadKg?.let { " · ${formatKg(it)} kg" }.orEmpty()
+                        Text(stringResource(R.string.player_substitute_plan, p.sets, target + load, p.restSeconds), style = Retro.type.bodySmall, color = c.inkSoft)
+                    }
+                }
             }
         },
         confirmButton = {
-            RetroButton(onClick = { selected?.let { onConfirm(it.id, reason) } }, enabled = selected != null) {
+            val p = prescription
+            RetroButton(
+                onClick = { val e = selected; if (e != null && p != null) onConfirm(e.id, reason, p, reps.trim()) },
+                enabled = selected != null && p != null && (Progression.minReps(reps) != null || TimedTarget.isTimed(reps)),
+            ) {
                 Text(stringResource(R.string.action_confirm))
             }
         },
         dismissButton = { RetroTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
+}
+
+/** The general warm-up before the first exercise: type, minutes, note and a simple stopwatch. */
+@Composable
+private fun WarmupCard(w: WarmupUi, onStart: () -> Unit, onPause: () -> Unit, onClose: () -> Unit) {
+    val c = Retro.colors
+    val type = stringResource(
+        when (w.type) {
+            "bike" -> R.string.warmup_type_bike
+            "treadmill" -> R.string.warmup_type_treadmill
+            "mobility" -> R.string.warmup_type_mobility
+            else -> R.string.warmup_type_other
+        },
+    )
+    RetroWindow(stringResource(R.string.warmup_window), Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.warmup_line, type, w.minutes), style = Retro.type.heading, color = c.ink)
+        w.note?.let { Text(it, style = Retro.type.bodySmall, color = c.inkSoft) }
+        Text("${TimedTarget.format(w.elapsed)} / ${TimedTarget.format(w.minutes * 60)}", style = Retro.type.number, color = c.ink)
+        RetroLinearProgress(progress = { (w.elapsed / (w.minutes * 60f)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            RetroButton(onClick = if (w.running) onPause else onStart, modifier = Modifier.weight(1f)) {
+                PixelIcon(if (w.running) "pause" else "play", size = 16.dp)
+                Text(stringResource(if (w.running) R.string.warmup_pause else R.string.warmup_start))
+            }
+            RetroOutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) {
+                Text(stringResource(if (w.elapsed > 0) R.string.warmup_done else R.string.warmup_skip))
+            }
+        }
+    }
+}
+
+/** Warm-up sets of the current exercise (not logged as work); one tap closes them. */
+@Composable
+private fun RampCard(sets: List<WarmupSet>, onClose: () -> Unit) {
+    val c = Retro.colors
+    RetroWindow(stringResource(R.string.warmup_sets_window), Modifier.fillMaxWidth()) {
+        Text(sets.joinToString("  ·  ") { "${formatKg(it.loadKg)} kg × ${it.reps}" }, style = Retro.type.heading, color = c.ink)
+        HelpText(stringResource(R.string.warmup_sets_rest))
+        RetroOutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.warmup_skip)) }
+    }
 }
 
 fun formatKg(v: Double): String = if (v == v.toLong().toDouble()) v.toLong().toString() else "%.1f".format(java.util.Locale.ROOT, v)
@@ -919,7 +1032,14 @@ private fun QueueWindow(ui: PlayerUi, onDoNow: (Int) -> Unit, onPostpone: (Int) 
 
 /** "Adiar exercício": optional reason, with "equipamento ocupado" one tap away. */
 @Composable
-private fun PostponeDialog(exerciseName: String, onConfirm: (String?) -> Unit, onDismiss: () -> Unit) {
+private fun PostponeDialog(
+    exerciseName: String,
+    onConfirm: (String?) -> Unit,
+    onDismiss: () -> Unit,
+    /** Equipment busy: swap instead of postponing (T13); null when it is not the current exercise. */
+    standIns: List<ExerciseEntity> = emptyList(),
+    onSubstitute: (() -> Unit)? = null,
+) {
     val busy = stringResource(R.string.player_postpone_busy)
     var reason by remember { mutableStateOf(busy) }
     RetroDialog(
@@ -931,6 +1051,12 @@ private fun PostponeDialog(exerciseName: String, onConfirm: (String?) -> Unit, o
                 Text(stringResource(R.string.player_postpone_text, exerciseName), style = Retro.type.body)
                 RetroFilterChip(selected = reason == busy, onClick = { reason = if (reason == busy) "" else busy }, label = { Text(busy) })
                 LabeledTextField(stringResource(R.string.player_postpone_reason), reason, { reason = it })
+                if (reason == busy && onSubstitute != null) {
+                    Text(stringResource(R.string.player_standins_title), style = Retro.type.label, color = Retro.colors.ink)
+                    if (standIns.isEmpty()) HelpText(stringResource(R.string.player_standins_none))
+                    else Text(standIns.joinToString(" · ") { it.canonicalName }, style = Retro.type.bodySmall, color = Retro.colors.inkSoft)
+                    RetroOutlinedButton(onClick = onSubstitute, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.player_standins_swap)) }
+                }
             }
         },
         confirmButton = { RetroButton(onClick = { onConfirm(reason.trim().ifEmpty { null }) }) { Text(stringResource(R.string.player_postpone)) } },
