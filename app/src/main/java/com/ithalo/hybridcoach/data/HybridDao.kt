@@ -29,6 +29,9 @@ interface HybridDao {
     suspend fun insertPlannedExercises(items: List<PlannedExerciseEntity>)
 
     @Insert
+    suspend fun insertPlannedExercise(item: PlannedExerciseEntity): Long
+
+    @Insert
     suspend fun insertRunBlocks(items: List<RunBlockEntity>)
 
     @Query("SELECT * FROM PlannedSessionEntity WHERE planId = :planId ORDER BY date, id")
@@ -278,6 +281,9 @@ interface HybridDao {
 
     @Query("SELECT * FROM ExerciseEntity ORDER BY canonicalName")
     suspend fun exercises(): List<ExerciseEntity>
+
+    @Query("UPDATE ExerciseEntity SET canonicalName = :name WHERE id = :id")
+    suspend fun renameExercise(id: String, name: String)
 
     @Query("SELECT * FROM ExerciseEntity")
     fun observeExercises(): Flow<List<ExerciseEntity>>

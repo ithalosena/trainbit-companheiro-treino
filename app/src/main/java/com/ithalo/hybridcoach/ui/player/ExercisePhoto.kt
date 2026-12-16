@@ -44,14 +44,24 @@ import kotlinx.coroutines.withContext
 class ExerciseFrames(val width: Int, val height: Int, val levels: Int, val frames: List<ByteArray>)
 
 /**
- * Reads assets/exercise_frames/<id>.png: the two frames side by side, tone i stored as gray i * 255 / (LEVELS - 1).
- * The app paints the tones with the theme colours, so the photos follow the palette and the dark mode.
+ * Reads assets/exercise_frames/<id>.png: the two frames side by side, tone i stored as gray i * 255 / (levels - 1),
+ * with the number of tones in assets/exercise_frames/frames.json (item 17: 8 to 16, ordered dithering). The app
+ * paints the tones with the theme colours, so the photos follow the palette and the dark mode.
  */
 object ExercisePhotos {
     private const val TAG = "ExercisePhotos"
     private const val DIR = "exercise_frames"
-    const val LEVELS = 5
+    /** Tones of the photos made before frames.json existed. */
+    private const val DEFAULT_LEVELS = 5
     const val FRAME_MS = 800L
+
+    @Volatile
+    private var levels: Int? = null
+
+    private fun levels(context: Context): Int = levels ?: runCatching {
+        val text = context.assets.open("$DIR/frames.json").bufferedReader().use { it.readText() }
+        Regex("\"levels\"\\s*:\\s*(\\d+)").find(text)!!.groupValues[1].toInt().coerceIn(2, 256)
+    }.getOrDefault(DEFAULT_LEVELS).also { levels = it }
 
     @Volatile
     private var available: Set<String>? = null
@@ -67,13 +77,14 @@ object ExercisePhotos {
             runCatching {
                 val bmp = context.assets.open("$DIR/$id.png").use { BitmapFactory.decodeStream(it) } ?: error("not decodable")
                 try {
+                    val n = levels(context)
                     val w = bmp.width / 2
                     val h = bmp.height
                     val px = IntArray(w * h)
                     List(2) { f ->
                         bmp.getPixels(px, 0, w, f * w, 0, w, h)
-                        ByteArray(w * h) { i -> ((px[i] and 0xFF) * (LEVELS - 1) / 255f + 0.5f).toInt().coerceIn(0, LEVELS - 1).toByte() }
-                    }.let { ExerciseFrames(w, h, LEVELS, it) }
+                        ByteArray(w * h) { i -> ((px[i] and 0xFF) * (n - 1) / 255f + 0.5f).toInt().coerceIn(0, n - 1).toByte() }
+                    }.let { ExerciseFrames(w, h, n, it) }
                 } finally {
                     bmp.recycle()
                 }
@@ -139,6 +150,7 @@ fun ExercisePhoto(exerciseId: String, exerciseName: String, modifier: Modifier =
                 filterQuality = FilterQuality.None,
             )
         }
-        Text(stringResource(R.string.player_photo_credit), style = Retro.type.label, color = Retro.colors.inkFaint)
+        // The caption in the soft ink (the faint one did not reach a readable contrast on the window).
+        Text(stringResource(R.string.player_photo_credit), style = Retro.type.label, color = Retro.colors.inkSoft)
     }
 }

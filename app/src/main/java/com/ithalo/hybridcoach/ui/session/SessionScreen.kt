@@ -295,7 +295,10 @@ fun SessionScreen(sessionId: Long, onBack: () -> Unit, onStart: (Long, String) -
 private fun ExerciseRow(item: PlannedExerciseWithName) {
     val e = item.exercise.effective()
     Column {
-        Text(item.exerciseName, style = Retro.type.heading)
+        Text(
+            if (e.isExtra) "${item.exerciseName} · ${stringResource(R.string.session_extra_tag)}" else item.exerciseName,
+            style = Retro.type.heading,
+        )
         MuscleChips(item.effectiveExerciseId, Modifier.padding(vertical = 2.dp))
         val load = e.loadKg?.let { if (it == it.toLong().toDouble()) "${it.toLong()} kg" else "$it kg" } ?: stringResource(R.string.session_load_free)
         val parts = buildList {

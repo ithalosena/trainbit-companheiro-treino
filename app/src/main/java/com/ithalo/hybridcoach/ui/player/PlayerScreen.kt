@@ -54,6 +54,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -118,6 +120,7 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
             repository, Speaker(app), sessionId, RestNotifier(app),
             rules = { repository.progressionRules(settings.current().progressionRules) },
             warmupSetsOn = { settings.current().warmupSets },
+            memory = PlayerMemory(app, sessionId),
         )
     }
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -141,6 +144,10 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
     var confetti by remember { mutableIntStateOf(0) }
     // Stand-ins offered when the equipment is busy, carried from the postpone dialog to the substitute one.
     var standIns by remember { mutableStateOf<List<ExerciseEntity>>(emptyList()) }
+    // The swap came from "Adiar" (equipment busy): the reason starts filled in.
+    var substituteBusy by remember { mutableStateOf(false) }
+    var swapCatalog by remember { mutableStateOf<List<ExerciseEntity>>(emptyList()) }
+    val dialogScope = rememberCoroutineScope()
 
     ScreenScaffold(
         ui.session?.title ?: stringResource(R.string.player_title),
@@ -184,14 +191,14 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
                     setsLogged = ui.exercises.sumOf { it.logs.size },
                     onFinish = { rpe, note -> vm.finish(rpe, note, onBack) },
                     onExtraSet = vm::addExtraSet,
+                    onExtraExercise = { dialog = PlayerDialog.ExtraExercise },
                     onUndo = vm::undoLast,
                 )
             } else {
                 val warmup by vm.warmup.collectAsStateWithLifecycle()
                 warmup?.let { WarmupCard(it, onStart = vm::startWarmup, onPause = vm::pauseWarmup, onClose = vm::closeWarmup) }
-                ExerciseHeader(ui, current, onGoTo = vm::goTo, onPostpone = { dialog = PlayerDialog.Postpone })
                 val ramp by vm.currentRamp.collectAsStateWithLifecycle()
-                ramp?.let { (id, sets) -> RampCard(sets, onClose = { vm.closeRamp(id) }) }
+                ExerciseHeader(ui, current, ramp, onGoTo = vm::goTo, onPostpone = { dialog = PlayerDialog.Postpone }, onWarmupDone = vm::closeRamp)
                 ui.newRecord?.let { rec ->
                     LaunchedEffect(rec.serial) { confetti++ }
                     NewRecordWindow(rec, onDismiss = vm::dismissRecord)
@@ -211,9 +218,18 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
         when (dialog) {
             PlayerDialog.More -> MoreDialog(
                 canUndo = ui.exercises.any { it.logs.isNotEmpty() },
-                onSubstitute = { dialog = PlayerDialog.Substitute },
+                // The recommended stand-ins (same muscle and movement first) come before the whole catalog.
+                onSubstitute = {
+                    dialogScope.launch {
+                        standIns = vm.standIns()
+                        swapCatalog = vm.swapCatalog()
+                        substituteBusy = false
+                        dialog = PlayerDialog.Substitute
+                    }
+                },
                 onSkip = { dialog = PlayerDialog.Skip },
                 onExtraSet = { vm.addExtraSet(); dialog = null },
+                onExtraExercise = { dialog = PlayerDialog.ExtraExercise },
                 onUndo = { vm.undoLast(); dialog = null },
                 onPain = { dialog = PlayerDialog.Pain },
                 onDismiss = { dialog = null },
@@ -241,24 +257,41 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
                     onConfirm = { reason -> index?.let { vm.postpone(it, reason) }; postponeIndex = null; dialog = null },
                     onDismiss = { postponeIndex = null; dialog = null },
                     standIns = found,
-                    onSubstitute = if (isCurrent) ({ standIns = found; postponeIndex = null; dialog = PlayerDialog.Substitute }) else null,
+                    onSubstitute = if (isCurrent) ({
+                        dialogScope.launch {
+                            standIns = found
+                            swapCatalog = vm.swapCatalog()
+                            substituteBusy = true
+                            postponeIndex = null
+                            dialog = PlayerDialog.Substitute
+                        }
+                    }) else null,
                 )
             }
             PlayerDialog.Substitute -> SubstituteDialog(
-                exercises = ui.catalog,
+                exercises = swapCatalog.ifEmpty { ui.catalog },
                 hasLogs = ui.current?.ownLogs?.isNotEmpty() == true,
                 prescriptionFor = vm::prescriptionFor,
                 onConfirm = { id, reason, p, reps -> vm.substitute(id, reason, p, reps); standIns = emptyList(); dialog = null },
                 onDismiss = { standIns = emptyList(); dialog = null },
                 suggested = standIns,
-                initialReason = if (standIns.isNotEmpty()) stringResource(R.string.player_postpone_busy) else "",
+                initialReason = if (substituteBusy) stringResource(R.string.player_postpone_busy) else "",
+            )
+            PlayerDialog.ExtraExercise -> SubstituteDialog(
+                exercises = ui.catalog,
+                hasLogs = false,
+                prescriptionFor = vm::prescriptionForExtra,
+                onConfirm = { id, _, p, reps -> vm.addExtraExercise(id, p, reps); dialog = null },
+                onDismiss = { dialog = null },
+                title = stringResource(R.string.player_extra_exercise_title),
+                withReason = false,
             )
             null -> Unit
         }
     }
 }
 
-private enum class PlayerDialog { More, Skip, Substitute, Postpone, Pain }
+private enum class PlayerDialog { More, Skip, Substitute, Postpone, Pain, ExtraExercise }
 
 /** "⋯" menu of the player: the occasional exercise actions, each with a one-line explanation. */
 @Composable
@@ -267,6 +300,7 @@ private fun MoreDialog(
     onSubstitute: () -> Unit,
     onSkip: () -> Unit,
     onExtraSet: () -> Unit,
+    onExtraExercise: () -> Unit,
     onUndo: () -> Unit,
     onPain: () -> Unit,
     onDismiss: () -> Unit,
@@ -281,6 +315,8 @@ private fun MoreDialog(
                 MenuItem("arrow_right", stringResource(R.string.player_skip), stringResource(R.string.player_more_skip_desc), onClick = onSkip)
                 RetroDivider(dashed = true)
                 MenuItem("plus", stringResource(R.string.player_extra_set), stringResource(R.string.player_more_extra_desc), onClick = onExtraSet)
+                RetroDivider(dashed = true)
+                MenuItem("plus", stringResource(R.string.player_extra_exercise), stringResource(R.string.player_more_extra_exercise_desc), onClick = onExtraExercise)
                 RetroDivider(dashed = true)
                 MenuItem("x", stringResource(R.string.player_undo), stringResource(R.string.player_more_undo_desc), enabled = canUndo, onClick = onUndo)
                 RetroDivider(dashed = true)
@@ -316,12 +352,17 @@ private fun MenuItem(icon: String, title: String, description: String, enabled: 
 private fun ExerciseHeader(
     ui: PlayerUi,
     current: PlayerExercise,
+    ramp: RampUi?,
     onGoTo: (Int) -> Unit,
     onPostpone: () -> Unit,
+    onWarmupDone: (Long) -> Unit,
 ) {
     val c = Retro.colors
-    val index = ui.currentIndex ?: 0
-    val total = ui.exercises.size
+    // Extra exercises (item 16) stay out of "EX. x/y" and of the bar: they are not part of the plan.
+    val main = ui.exercises.filter { !it.planned.isExtra }
+    val index = main.indexOf(current)
+    val total = main.size.coerceAtLeast(1)
+    val extras = ui.exercises.size - main.size
     val p = current.planned
     val timed = TimedTarget.isTimed(p.reps)
     // Hero: the exercise photo, or the barbell (an hourglass for timed work), scaled down on narrow screens.
@@ -341,23 +382,30 @@ private fun ExerciseHeader(
     }
     RetroTitleStrip(
         stringResource(R.string.player_set_of, current.logs.size + 1, current.totalSets),
-        trailing = stringResource(R.string.player_exercise_short, index + 1, total),
+        trailing = when {
+            current.planned.isExtra -> stringResource(R.string.session_extra_tag)
+            // Extras are out of the count but in the queue: say how many, so "6/6" with 7 in the queue adds up.
+            extras > 0 -> stringResource(R.string.player_exercise_short_extras, index + 1, total, extras)
+            else -> stringResource(R.string.player_exercise_short, index + 1, total)
+        },
     )
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RetroIconButton(onClick = { onGoTo(previousOpen(ui, index)) }, enabled = previousOpen(ui, index) != index) {
+            val at = ui.currentIndex ?: 0
+            RetroIconButton(onClick = { onGoTo(previousOpen(ui, at)) }, enabled = previousOpen(ui, at) != at) {
                 PixelIcon("arrow_left", size = 18.dp, contentDescription = stringResource(R.string.calendar_previous))
             }
             RetroLinearProgress(
-                progress = { ui.exercises.count { it.progress.isComplete } / total.toFloat() },
+                progress = { main.count { it.progress.isComplete } / total.toFloat() },
                 modifier = Modifier.weight(1f),
                 segments = total.coerceIn(1, 20),
             )
-            RetroIconButton(onClick = { onGoTo(nextOpen(ui, index)) }, enabled = nextOpen(ui, index) != index) {
+            RetroIconButton(onClick = { onGoTo(nextOpen(ui, at)) }, enabled = nextOpen(ui, at) != at) {
                 PixelIcon("arrow_right", size = 18.dp, contentDescription = stringResource(R.string.calendar_next))
             }
         }
         Text(current.item.exerciseName, style = Retro.type.title.copy(fontSize = 22.sp, lineHeight = 26.sp), color = c.ink)
+        if (current.planned.isExtra) Text(stringResource(R.string.player_extra_hint), style = Retro.type.bodySmall, color = c.inkSoft)
         if (current.substituted) {
             Text(stringResource(R.string.player_substituted, current.item.originalName), style = Retro.type.bodySmall, color = c.inkSoft)
         }
@@ -372,9 +420,19 @@ private fun ExerciseHeader(
                 RetroTextButton(onClick = onPostpone) { Text(stringResource(R.string.player_postpone)) }
             }
         }
-        // Remaining sets as "lives" (only while they fit on one line).
-        if (current.totalSets in 1..10) {
-            HeartMeter(current = current.totalSets - current.logs.size, max = current.totalSets, size = 18.dp)
+        // Remaining sets as "lives" (only while they fit on one line), the warm-up set as a flame before them.
+        if (current.totalSets in 1..10 || ramp != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ramp?.let { WarmupFlame(it, onDone = { onWarmupDone(it.plannedExerciseId) }) }
+                if (current.totalSets in 1..10) HeartMeter(current = current.totalSets - current.logs.size, max = current.totalSets, size = 18.dp)
+            }
+        }
+        ramp?.takeIf { !it.done }?.let {
+            Text(
+                stringResource(R.string.warmup_set_line, formatKg(it.set.loadKg), it.set.reps),
+                style = Retro.type.bodySmall,
+                color = c.inkSoft,
+            )
         }
         val target = buildList {
             val seconds = TimedTarget.seconds(p.reps)
@@ -709,7 +767,11 @@ private fun NextExercise(ui: PlayerUi, onGoTo: (Int) -> Unit) {
         PixelIcon("arrow_right", tint = c.inkSoft, size = 16.dp)
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.player_next_exercise), style = Retro.type.label, color = c.inkSoft)
-            Text(ex.item.exerciseName, style = Retro.type.heading, color = c.ink)
+            Text(
+                if (ex.planned.isExtra) "${ex.item.exerciseName} · ${stringResource(R.string.session_extra_tag)}" else ex.item.exerciseName,
+                style = Retro.type.heading,
+                color = c.ink,
+            )
             Text(target, style = Retro.type.bodySmall, color = c.inkSoft)
         }
     }
@@ -744,6 +806,7 @@ private fun FinishPanel(
     setsLogged: Int,
     onFinish: (Int, String) -> Unit,
     onExtraSet: () -> Unit,
+    onExtraExercise: () -> Unit,
     onUndo: () -> Unit,
 ) {
     val c = Retro.colors
@@ -778,6 +841,7 @@ private fun FinishPanel(
         RetroOutlinedButton(onClick = onExtraSet, modifier = Modifier.weight(1f).fillMaxHeight()) { Text(stringResource(R.string.player_extra_set)) }
         RetroOutlinedButton(onClick = onUndo, modifier = Modifier.weight(1f).fillMaxHeight()) { Text(stringResource(R.string.player_undo)) }
     }
+    RetroOutlinedButton(onClick = onExtraExercise, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.player_extra_exercise)) }
 }
 
 private fun workoutSummary(exercises: List<PlayerExercise>, records: List<String>, previousVolumeKg: Double?): WorkoutSummary {
@@ -849,6 +913,9 @@ private fun SubstituteDialog(
     /** Stand-ins offered first (the plan's alternatives or the catalog's, T13), and the reason already chosen. */
     suggested: List<ExerciseEntity> = emptyList(),
     initialReason: String = "",
+    /** The same picker adds an extra exercise (item 16): its own title and no reason. */
+    title: String = stringResource(R.string.player_substitute_title),
+    withReason: Boolean = true,
 ) {
     val c = Retro.colors
     var query by remember { mutableStateOf("") }
@@ -870,11 +937,11 @@ private fun SubstituteDialog(
     }
     RetroDialog(
         onDismissRequest = onDismiss,
-        title = stringResource(R.string.player_substitute_title),
+        title = title,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (hasLogs) Text(stringResource(R.string.player_substitute_has_sets), style = Retro.type.bodySmall, color = c.danger)
-                LabeledTextField(stringResource(R.string.session_skip_reason), reason, { reason = it })
+                if (withReason) LabeledTextField(stringResource(R.string.session_skip_reason), reason, { reason = it })
                 LabeledTextField(stringResource(R.string.import_map_search), query, { query = it })
                 if (suggested.isNotEmpty()) Text(stringResource(R.string.player_substitute_suggested), style = Retro.type.label, color = c.inkSoft)
                 LazyColumn(Modifier.heightIn(max = 220.dp)) {
@@ -951,14 +1018,24 @@ private fun WarmupCard(w: WarmupUi, onStart: () -> Unit, onPause: () -> Unit, on
     }
 }
 
-/** Warm-up sets of the current exercise (not logged as work); one tap closes them. */
+/** The warm-up set as a flame: lit while pending (tap when done), faded after. Never logged as work, no XP. */
 @Composable
-private fun RampCard(sets: List<WarmupSet>, onClose: () -> Unit) {
+private fun WarmupFlame(ramp: RampUi, onDone: () -> Unit) {
     val c = Retro.colors
-    RetroWindow(stringResource(R.string.warmup_sets_window), Modifier.fillMaxWidth()) {
-        Text(sets.joinToString("  ·  ") { "${formatKg(it.loadKg)} kg × ${it.reps}" }, style = Retro.type.heading, color = c.ink)
-        HelpText(stringResource(R.string.warmup_sets_rest))
-        RetroOutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.warmup_skip)) }
+    val label = stringResource(R.string.warmup_flame_desc, formatKg(ramp.set.loadKg), ramp.set.reps)
+    Box(
+        Modifier
+            .size(28.dp)
+            .clickable(enabled = !ramp.done, onClick = onDone),
+        contentAlignment = Alignment.Center,
+    ) {
+        PixelIcon(
+            "flame",
+            if (ramp.done) Modifier else Modifier.pixelFloat(amplitude = 1.dp),
+            tint = if (ramp.done) c.inkFaint else c.gold,
+            size = 20.dp,
+            contentDescription = label,
+        )
     }
 }
 
@@ -1012,11 +1089,16 @@ private fun QueueWindow(ui: PlayerUi, onDoNow: (Int) -> Unit, onPostpone: (Int) 
                     PixelIcon("list", tint = c.inkSoft, size = 18.dp, contentDescription = stringResource(R.string.player_queue_drag))
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(ex.item.exerciseName, style = Retro.type.body, color = if (done) c.inkFaint else c.ink)
+                    Text(
+                        if (ex.planned.isExtra) "${ex.item.exerciseName} · ${stringResource(R.string.session_extra_tag)}" else ex.item.exerciseName,
+                        style = Retro.type.body,
+                        color = if (done) c.inkFaint else c.ink,
+                    )
                     val status = buildList {
                         add(stringResource(R.string.player_queue_sets, ex.logs.size, ex.totalSets))
                         if (ex.skipped) add(stringResource(R.string.player_queue_skipped))
-                        if (ex.planned.postponeCount > 0) add(stringResource(R.string.player_queue_postponed))
+                        // Only while it is still waiting: not once done, nor while it is the one being done.
+                        if (ex.planned.postponeCount > 0 && !done && i != ui.currentIndex) add(stringResource(R.string.player_queue_postponed))
                     }.joinToString(" · ")
                     Text(status, style = Retro.type.bodySmall, color = c.inkSoft)
                 }

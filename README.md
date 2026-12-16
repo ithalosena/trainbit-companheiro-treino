@@ -24,7 +24,7 @@ Os dois podem ficar instalados juntos. O debug mantém o id original de propósi
 - [SPEC.md](SPEC.md): especificação por fases.
 - [schema/schema_v1.md](schema/schema_v1.md): formato do JSON do plano (contrato entre a IA e o app).
 - [tools/avatar/](tools/avatar/README.md): pipeline do sprite do bichinho e [como trocar a arte](tools/avatar/ARTE.md).
-- `tools/exercises/`: scripts do catálogo de exercícios com músculos e das fotos em pixel (free-exercise-db, domínio público). Créditos em [CREDITS.md](CREDITS.md).
+- `tools/exercises/`: scripts do catálogo de exercícios com músculos e das fotos em pixel (free-exercise-db: dados em domínio público, fotos com direitos incertos). Créditos em [CREDITS.md](CREDITS.md).
 
 A pasta `docs/` guarda só anotações de trabalho (decisões, progresso, backlog, roadmap, prompts) e fica fora do repositório (ver `.gitignore`).
 
@@ -50,6 +50,9 @@ A pasta `docs/` guarda só anotações de trabalho (decisões, progresso, backlo
 - 0.15.0: treinos extras em casa pedidos no questionário (nenhum, 1 ou 2 por semana; bike, abdominais ou alongamento); o prompt só deixa a IA colocar extras quando pedido e explica como montar cada tipo; o resumo do bloco conta a aderência só das sessões principais e os extras à parte; a Hoje aponta o próximo treino principal.
 - 0.16.0: tela de treino com estado salvo (continuar, cronômetro por tempo, fila, "senti dor"), catálogo de 877 exercícios com músculos, fechar o bloco com partida do próximo, bichinho em 1-bit a 10 fps com gato, pinguim e fantasma, academia do bichinho no Perfil, backup e restauração, tela Sobre, volume da voz também no treino, "Concluir" sem registro dá 5 XP.
 - 0.17.0: filas separadas de musculação e corrida (treino perdido continua sendo o próximo e as seguintes andam juntas), bloco por quantidade de sessões com progresso por modalidade e teto de 1,5 vez a duração, retomada proposta depois de pausa, "Pular de vez" com motivo, modo prova; banco v9.
+- 0.19.0: catálogo inteiro do free-exercise-db com nomes em português traduzidos à mão e na lista do prompt (por músculo, filtrada pelo local); qualquer exercício do catálogo pode ser escolhido no treino; "Exercício extra" no menu do treino (conta para chama e volume, fora do plano); fotos dos exercícios refeitas (160x120, 8 tons, pontilhado ordenado, recorte no movimento, portão de qualidade); crédito das fotos corrigido (direitos incertos, não domínio público); banco v11.
+- 0.20.0: notificações do descanso com botões que aparecem também no relógio Wear OS ("+15 s", "Pular descanso", "Série feita" registrando com os valores do plano); banco sem mudança (v11).
+- 0.21.0: cronômetro do aquecimento salvo e volta ao exercício com cronômetro rodando; aquecimento de uma série por grupo muscular como foguinho ao lado dos corações; adiar volta depois do próximo exercício; "EX. x/y +n extra"; "Tempo feito" sem sobra da série anterior; marca "adiado" só em quem espera; substituir pelo menu com recomendados e o mesmo músculo primeiro.
 - 0.18.0: aquecimento geral no início do treino (com cronômetro) e séries de aquecimento calculadas pelo app; música de volta ao rodapé fixo; sugestão de carga pelo esforço (mesma regra da partida do próximo bloco); substituir exercício usa a prescrição e o recorde do exercício novo; alternativas quando o aparelho está ocupado; semana perfeita e missões julgadas pela semana planejada; banco v10.
 
 ## Como compilar e testar

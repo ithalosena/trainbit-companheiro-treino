@@ -61,20 +61,16 @@ class PromptBuilder(
     }
 
     /**
-     * "`id`: name" of the exercises the user can do where they train: at home only, just body weight, dumbbells,
-     * bands, kettlebell and the bike (when they have one).
+     * The exercises the AI may choose (item 15), grouped by main muscle: what can be done where the user trains
+     * (at home: body weight, dumbbells, bands, kettlebell and their own bike; limited gym: no cables or machines),
+     * without olympic lifts, strongman, chains and expert variations; stretches only when mobility extras are asked.
      */
     private fun exerciseList(a: QuestionnaireAnswers): String {
-        val homeOnly = a.locations.isNotEmpty() && a.locations.all { it == Location.HOME }
-        return exercises
-            .filter { e ->
-                when {
-                    !homeOnly -> true
-                    e.id == BIKE_ID -> a.hasBike // a "machine" in the catalog, but the user's own at home
-                    else -> e.equipment == null || e.equipment in HOME_EQUIPMENT
-                }
-            }
-            .joinToString("\n") { "- `${it.id}`: ${it.canonicalName}" }
+        val list = promptExercises(exercises, a)
+        if (list.isEmpty()) return ""
+        return list.groupBy { it.primary.firstOrNull() ?: "outros" }.entries
+            .sortedBy { MUSCLE_ORDER.indexOf(it.key).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+            .joinToString("\n") { (muscle, items) -> "- **$muscle**: " + items.joinToString("; ") { "`${it.id}` ${it.canonicalName}" } }
     }
 
     /** The extra home sessions section; blank when the user wants none. */
@@ -205,6 +201,54 @@ class PromptBuilder(
     internal companion object {
         val HOME_EQUIPMENT = setOf("peso do corpo", "halteres", "elástico", "kettlebell", "nenhum", "bola suíça", "outro")
         const val BIKE_ID = "bike-ergometrica"
+
+        /** Equipment of a gym with only free weights (no cables or machines). */
+        val LIMITED_EQUIPMENT = HOME_EQUIPMENT - "outro" + setOf("barra", "barra W", "medicine ball")
+
+        /** Equipment of a full gym; "outro" (sleds, chains, logs...) and the foam roller stay out. */
+        val GYM_EQUIPMENT = LIMITED_EQUIPMENT + setOf("cabo", "máquina")
+
+        private val PROMPT_CATEGORIES = setOf("strength", "powerlifting", "cardio", "plyometrics")
+        private val ODD_GEAR = Regex("clean|snatch|jerk|chain|reverse band|sled|harness|keg|log lift|atlas|yoke|tire|conan|rickshaw|circus|car |prowler|sandbag", RegexOption.IGNORE_CASE)
+
+        private val MUSCLE_ORDER = listOf(
+            "peitoral", "dorsal", "meio das costas", "lombar", "trapézio", "deltoides", "bíceps", "tríceps", "antebraço",
+            "quadríceps", "posterior de coxa", "glúteos", "adutores", "abdutores", "panturrilha", "abdômen", "pescoço",
+        )
+
+        /**
+         * The catalog filtered for the prompt. The app's own exercises (reviewed first) always go when the place
+         * allows them; the rest of free-exercise-db only in the categories, levels and equipment above.
+         */
+        fun promptExercises(all: List<CatalogEntry>, a: QuestionnaireAnswers): List<CatalogEntry> {
+            val places = a.locations.ifEmpty { listOf(Location.FULL_GYM) }
+            val equipment = places.flatMap {
+                when (it) {
+                    Location.FULL_GYM -> GYM_EQUIPMENT
+                    Location.LIMITED -> LIMITED_EQUIPMENT
+                    Location.HOME -> HOME_EQUIPMENT
+                }
+            }.toSet()
+            val stretches = a.extraSessions > 0 && ExtraKind.MOBILITY in a.extraKindsForPlan
+            return all.filter { e ->
+                val own = !e.id.startsWith("fedb-")
+                val homeOnly = places.all { it == Location.HOME }
+                val placeOk = when {
+                    e.id == BIKE_ID -> !homeOnly || a.hasBike // a "machine" in the catalog, but the user's own at home
+                    own && !homeOnly -> true
+                    e.category == "stretching" -> e.equipment != "rolo" // stretches need at most a strap or a wall
+                    else -> e.equipment == null || e.equipment in equipment
+                }
+                val kindOk = own || when {
+                    e.category == "stretching" -> stretches
+                    e.category !in PROMPT_CATEGORIES -> false
+                    e.level == "expert" -> false
+                    e.nameEn?.let { ODD_GEAR.containsMatchIn(it) } == true -> false
+                    else -> true
+                }
+                !e.autoTranslated && !e.id.startsWith("custom-") && placeOk && kindOk
+            }
+        }
 
 
         // Every brace is escaped: Android's ICU regex engine rejects a bare `}` that the JVM accepts.

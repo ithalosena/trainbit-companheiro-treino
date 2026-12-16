@@ -31,7 +31,7 @@ O usuário tem bike ergométrica em casa. Nas sessões feitas em casa, use-a com
 {{/EXTRAS}}
 {{#EXERCISE_LIST}}
 ## Exercícios válidos
-Formato: `exercise_id`: nome.
+Por músculo principal; cada item é `exercise_id` seguido do nome.
 {{EXERCISE_LIST}}
 
 {{/EXERCISE_LIST}}

@@ -17,26 +17,18 @@ data class RampInput(
 )
 
 /**
- * Warm-up sets (T8), computed by the app and kept out of the plan's JSON. Only for the first exercise of each muscle
- * group in the session, and only when the work is heavy: about 72% or more of the estimated max, or sets of 8 reps
- * or fewer. A ramp of 2 or 3 sets (~45% x 8, ~65% x 5, ~82% x 3), rounded to what the equipment allows; short
- * rests (30 to 60 s). Common practice, not a promise of preventing injuries.
+ * Warm-up set (T8, simplified on 2026-12-16): one light set before the first exercise of each muscle group in the
+ * session, so a new group is warmed up when the workout moves to it. About half the work load for 10 reps, rounded to
+ * what the equipment allows. Shown as a flame next to the hearts; never logged as work (out of "Série X de Y",
+ * volume, records, progression and XP). Common practice, not a promise of preventing injuries.
  */
 object WarmupSets {
-    const val HEAVY_SHARE = 0.72
-    const val HEAVY_MAX_REPS = 8
+    const val SHARE = 0.5
+    const val REPS = 10
     const val REST_SECONDS = 45
-    private val STEPS = listOf(0.45 to 8, 0.65 to 5, 0.82 to 3)
 
     /** Empty barbell: nothing lighter makes sense on a bar. */
     const val BAR_KG = 20.0
-
-    fun isHeavy(workKg: Double, target: String, estimatedMaxKg: Double?): Boolean {
-        val reps = target.trim().substringBefore('-').trim().toIntOrNull()
-        val byReps = reps != null && reps <= HEAVY_MAX_REPS
-        val byLoad = estimatedMaxKg != null && estimatedMaxKg > 0 && workKg >= HEAVY_SHARE * estimatedMaxKg
-        return byReps || byLoad
-    }
 
     /** Step the load can move by: 2.5 kg on a bar (1.25 per side), 2 kg on dumbbells, 5 kg on machines and cables. */
     fun step(equipment: String?): Double = when (equipment) {
@@ -45,34 +37,29 @@ object WarmupSets {
         else -> 2.5
     }
 
-    /** The ramp for a work load; fewer than 2 distinct sets means no ramp (too light to be worth it). */
-    fun ramp(workKg: Double, equipment: String?): List<WarmupSet> {
+    /** The warm-up set for a work load, or null when the work is too light to have a lighter set. */
+    fun single(workKg: Double, equipment: String?): WarmupSet? {
         val step = step(equipment)
-        val bar = equipment == "barra" || equipment == "barra W"
-        val sets = STEPS.map { (share, reps) ->
-            var load = floor(workKg * share / step) * step
-            if (bar) load = maxOf(load, BAR_KG)
-            WarmupSet(load, reps)
-        }
-            .filter { it.loadKg > 0.0 && it.loadKg < workKg }
-            .distinctBy { it.loadKg }
-        return if (sets.size >= 2) sets else emptyList()
+        var load = floor(workKg * SHARE / step) * step
+        if (equipment == "barra" || equipment == "barra W") load = maxOf(load, BAR_KG)
+        return WarmupSet(load, REPS).takeIf { load > 0.0 && load < workKg }
     }
 
     /**
-     * The ramps of a session, by [RampInput.key]: the first exercise of each main muscle, when heavy. Exercises
-     * without load, timed work or without a known muscle get none.
+     * The warm-up of a session, by [RampInput.key]: the first exercise of each main muscle (in the order given, the
+     * queue). Exercises without load, timed work or without a known muscle get none and do not take the muscle's turn.
      */
     fun forSession(exercises: List<RampInput>): Map<Long, List<WarmupSet>> {
         val seen = HashSet<String>()
         val out = LinkedHashMap<Long, List<WarmupSet>>()
         for (e in exercises) {
             val muscle = e.primaryMuscle ?: continue
-            if (!seen.add(muscle)) continue
+            if (muscle in seen) continue
             val work = e.workKg ?: continue
             if (work <= 0.0 || TimedTarget.isTimed(e.target)) continue
-            if (!isHeavy(work, e.target, e.estimatedMaxKg)) continue
-            ramp(work, e.equipment).takeIf { it.isNotEmpty() }?.let { out[e.key] = it }
+            val set = single(work, e.equipment) ?: continue
+            seen += muscle
+            out[e.key] = listOf(set)
         }
         return out
     }

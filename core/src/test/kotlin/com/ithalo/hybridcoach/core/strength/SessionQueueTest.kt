@@ -10,10 +10,18 @@ class SessionQueueTest {
     private val order = listOf(1L, 2L, 3L, 4L)
 
     @Test
-    fun `postpone sends the exercise to the end and keeps the rest`() {
-        assertEquals(listOf(1L, 3L, 4L, 2L), SessionQueue.postpone(order, 2))
+    fun `postpone puts the exercise right after the next open one, one more each time`() {
+        assertEquals(listOf(1L, 3L, 2L, 4L), SessionQueue.postpone(order, 2))
+        assertEquals(listOf(1L, 3L, 4L, 2L), SessionQueue.postpone(SessionQueue.postpone(order, 2), 2))
         assertEquals(order, SessionQueue.postpone(order, 9))
-        assertEquals(listOf(1L, 2L, 3L, 4L), SessionQueue.postpone(SessionQueue.postpone(order, 4), 4))
+        // Last open one: nowhere to go.
+        assertEquals(order, SessionQueue.postpone(order, 4))
+    }
+
+    @Test
+    fun `postpone skips exercises already done`() {
+        // 3 is done: 2 goes after 4, the next one still to do.
+        assertEquals(listOf(1L, 3L, 4L, 2L), SessionQueue.postpone(order, 2, complete = setOf(1L, 3L)))
     }
 
     @Test
@@ -32,7 +40,7 @@ class SessionQueueTest {
 
     @Test
     fun `only postponed left are offered again by the next exercise rule`() {
-        // 2 was postponed to the end; 1, 3 and 4 are done: the next one is 2.
+        // 2 was postponed; 1, 3 and 4 are done: the next one is 2.
         val queue = SessionQueue.postpone(order, 2)
         val progress = queue.map { ExerciseProgress(false, 3, if (it == 2L) 1 else 3) }
         assertEquals(queue.indexOf(2L), SessionProgress.nextExercise(progress))

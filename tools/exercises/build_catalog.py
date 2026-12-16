@@ -7,12 +7,15 @@ app/src/main/assets/exercises_catalog.json:
 
     {"version": 1, "source": "...", "exercises": [
         {"id", "name_pt", "name_en", "aliases": [...], "primary": [...], "secondary": [...],
-         "equipment", "kind": "força" | "tempo" | "cardio", "auto_translated": true|false}, ...]}
+         "equipment", "kind": "força" | "tempo" | "cardio", "category", "mechanic", "level",
+         "auto_translated": true|false}, ...]}
 
 The app's own 61 exercises (app/src/main/assets/exercises.json) keep their id, Portuguese name and aliases and get
 the muscles of their free-exercise-db match (tools/exercises/mapping.json). Every other name is translated here by
-rules (movement + modifiers) and marked "auto_translated": true for review. Muscles and equipment use fixed
-pt-BR labels (MUSCLES, EQUIPMENT below).
+the hand translation in tools/exercises/names_pt.json (English name -> Portuguese name, or [name, aliases...]);
+a name missing there is translated by rules (movement + modifiers) and marked "auto_translated": true for review.
+Muscles and equipment use fixed pt-BR labels (MUSCLES, EQUIPMENT below). "category", "mechanic" and "level" are
+free-exercise-db's own codes (strength, stretching...; compound, isolation; beginner, intermediate, expert).
 """
 import json
 import os
@@ -152,10 +155,16 @@ def kind(e):
     return 'força'
 
 
+def codes(e):
+    return {'category': e.get('category') if e else None, 'mechanic': e.get('mechanic') if e else None,
+            'level': e.get('level') if e else None}
+
+
 def main():
     db = json.load(open(fetch(DB_URL, os.path.join(CACHE, 'exercises.json')), encoding='utf-8'))
     app = json.load(open(APP_EXERCISES, encoding='utf-8'))['exercises']
     mapping = {k: v for k, v in json.load(open(os.path.join(HERE, 'mapping.json'), encoding='utf-8')).items() if not k.startswith('_')}
+    names = json.load(open(os.path.join(HERE, 'names_pt.json'), encoding='utf-8'))
     by_en = {e['name']: e for e in db}
     used_en = set()
     out = []
@@ -168,7 +177,7 @@ def main():
             'primary': [MUSCLES[m] for m in en['primaryMuscles']] if en else [],
             'secondary': [MUSCLES[m] for m in en['secondaryMuscles']] if en else [],
             'equipment': EQUIPMENT.get(en.get('equipment')) if en else None,
-            'kind': kind(en) if en else 'força', 'auto_translated': False,
+            'kind': kind(en) if en else 'força', **codes(en), 'auto_translated': False,
         }
         if en:
             used_en.add(en['name'])
@@ -182,14 +191,18 @@ def main():
         if i in ids:
             continue
         ids.add(i)
+        hand = names.get(e['name'])
+        if isinstance(hand, str):
+            hand = [hand]
         out.append({
-            'id': i, 'name_pt': translate(e['name']), 'name_en': e['name'], 'aliases': [e['name']],
+            'id': i, 'name_pt': hand[0] if hand else translate(e['name']), 'name_en': e['name'],
+            'aliases': (hand[1:] if hand else []) + [e['name']],
             'primary': [MUSCLES[m] for m in e['primaryMuscles']], 'secondary': [MUSCLES[m] for m in e['secondaryMuscles']],
-            'equipment': EQUIPMENT.get(e.get('equipment')), 'kind': kind(e), 'auto_translated': True,
+            'equipment': EQUIPMENT.get(e.get('equipment')), 'kind': kind(e), **codes(e), 'auto_translated': not hand,
         })
     doc = {
         'version': 1,
-        'source': 'free-exercise-db (github.com/yuhonas/free-exercise-db), Unlicense; nomes em português traduzidos por regras onde auto_translated é true',
+        'source': 'free-exercise-db (github.com/yuhonas/free-exercise-db), Unlicense; nomes em português em tools/exercises/names_pt.json, por regras onde auto_translated é true',
         'exercises': out,
     }
     with open(OUT, 'w', encoding='utf-8', newline='\n') as f:

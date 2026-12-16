@@ -19,6 +19,7 @@
     <string name="game_tier_platinum">PLATINA</string>
     <string name="game_almost_there">Quase lá</string>
     <string name="player_exercise_short">EX. %1$d/%2$d</string>
+    <string name="player_exercise_short_extras">EX. %1$d/%2$d +%3$d extra</string>
     <string name="player_record">RECORDE  %1$s</string>
     <string name="player_record_none">PRIMEIRO REGISTRO VIRA SEU RECORDE</string>
     <string name="player_new_record">Novo recorde!</string>
@@ -71,7 +72,7 @@ Os dados atuais serão substituídos. O app guarda uma cópia dos atuais e reini
     <string name="about_privacy">Privacidade</string>
     <string name="about_privacy_body">Seus dados ficam só neste celular: planos, treinos, corridas, XP e troféus. Não há conta, servidor nem anúncios, e nada é enviado para fora. O GPS é usado só durante a corrida. Para apagar tudo, use Ajustes &gt; Dados.</string>
     <string name="about_credits">Créditos</string>
-    <string name="about_credits_body">Catálogo de exercícios: free-exercise-db (domínio público). Arte em pixel, bichinho e ícones: desenho original do projeto.</string>
+    <string name="about_credits_body">Catálogo de exercícios: free-exercise-db (dados em domínio público; fotos de execução adaptadas dele, com direitos incertos, só para uso pessoal). Arte em pixel, bichinho e ícones: desenho original do projeto.</string>
     <string name="about_licenses">Licenças das fontes</string>
     <string name="about_licenses_help">As fontes usam a SIL Open Font License. Toque para ler o texto.</string>
 
@@ -385,6 +386,11 @@ Os dados atuais serão substituídos. O app guarda uma cópia dos atuais e reini
     <string name="player_more_substitute_desc">Trocar por outro exercício do catálogo</string>
     <string name="player_more_skip_desc">Marcar como não feito e ir para o próximo</string>
     <string name="player_more_extra_desc">Adicionar mais uma série a este exercício</string>
+    <string name="player_extra_exercise">Exercício extra</string>
+    <string name="player_more_extra_exercise_desc">Adicionar outro exercício ao fim do treino; conta para chama e volume, fora do plano</string>
+    <string name="player_extra_exercise_title">Exercício extra</string>
+    <string name="session_extra_tag">Extra</string>
+    <string name="player_extra_hint">Exercício extra: conta para chama e volume, fora do plano.</string>
     <string name="player_more_undo_desc">Apagar a última série registrada</string>
     <string name="player_last_load">Última carga: %1$s kg</string>
     <string name="player_ask_load">Informe a carga usada antes de registrar a série.</string>
@@ -409,10 +415,10 @@ Os dados atuais serão substituídos. O app guarda uma cópia dos atuais e reini
     <string name="player_postpone">Adiar</string>
     <string name="player_do_now">Fazer agora</string>
     <string name="player_postpone_title">Adiar exercício</string>
-    <string name="player_postpone_text">%1$s vai para o fim da fila. O que já foi feito fica salvo.</string>
+    <string name="player_postpone_text">%1$s volta logo depois do próximo exercício. O que já foi feito fica salvo.</string>
     <string name="player_postpone_busy">Equipamento ocupado</string>
     <string name="player_postpone_reason">Motivo (opcional)</string>
-    <string name="player_postponed">%1$s foi para o fim da fila.</string>
+    <string name="player_postponed">%1$s volta depois do próximo exercício.</string>
     <string name="player_undo_short">Desfazer</string>
     <string name="player_queue_window">FILA DO TREINO</string>
     <string name="player_queue_help">Arraste pela alça para mudar a ordem. Vale só para este treino.</string>
@@ -798,12 +804,21 @@ Os dados atuais serão substituídos. O app guarda uma cópia dos atuais e reini
     <string name="game_log_empty">Nenhum XP ainda. Conclua uma sessão para começar.</string>
     <string name="rest_channel">Descanso entre séries</string>
     <string name="rest_done_channel">Fim do descanso</string>
-    <string name="rest_notification_title">Descansando</string>
     <string name="rest_notification_text">Falta pouco para a próxima série.</string>
     <string name="rest_done_title">Descanso acabou</string>
     <string name="rest_done_text">Bora para a próxima série!</string>
     <string name="work_done_title">Tempo!</string>
-    <string name="work_done_text">O exercício por tempo chegou na meta. Volte ao app para registrar a série.</string>
+    <string name="work_done_text">O exercício por tempo chegou na meta. Registre a série.</string>
+    <string name="rest_notification_title_until">Descanso até %1$s</string>
+    <string name="pulse_next">Próxima: %1$s</string>
+    <string name="pulse_next_title">Próxima série</string>
+    <string name="pulse_set_done">Série feita</string>
+    <string name="pulse_add_rest">+15 s</string>
+    <string name="pulse_skip_rest">Pular descanso</string>
+    <string name="pulse_complete_title">Treino completo!</string>
+    <string name="pulse_complete_text">Finalize no celular para dar a nota de esforço.</string>
+    <string name="pulse_needs_phone_title">Registre no celular</string>
+    <string name="pulse_needs_phone_text">Não deu para saber as repetições ou a carga desta série. Abra o TrainBit para registrar.</string>
     <string name="workout_channel">Treino em andamento</string>
     <string name="workout_notification_title">Treino em andamento</string>
     <string name="profile_tab_profile">Perfil</string>
@@ -868,7 +883,7 @@ Os dados atuais serão substituídos. O app guarda uma cópia dos atuais e reini
     <string name="session_optional">Extra em casa</string>
     <string name="session_in_progress">Em andamento</string>
     <string name="player_photo_desc">Execução de %1$s: início e fim do movimento</string>
-    <string name="player_photo_credit">foto: free-exercise-db (domínio público)</string>
+    <string name="player_photo_credit">foto: free-exercise-db (adaptada)</string>
     <string name="player_suggestion">Sugestão: %1$s kg (%2$s)</string>
     <string name="player_suggestion_use">usar a carga sugerida</string>
     <string name="prog_easy_rpe">Sobe a carga com esforço até</string>
@@ -890,8 +905,8 @@ Os dados atuais serão substituídos. O app guarda uma cópia dos atuais e reini
     <string name="warmup_pause">Pausar</string>
     <string name="warmup_done">Feito</string>
     <string name="warmup_skip">Pular</string>
-    <string name="warmup_sets_window">SÉRIES DE AQUECIMENTO</string>
-    <string name="warmup_sets_rest">Descanso curto, de 30 a 60 s. Não contam como séries do treino.</string>
+    <string name="warmup_set_line">Aquecimento: %1$s kg × %2$d (toque no fogo quando fizer; não conta como série)</string>
+    <string name="warmup_flame_desc">Série de aquecimento, %1$s kg × %2$d</string>
     <string name="session_warmup">Aquecimento: %1$s</string>
     <string name="player_standins_title">Substituir por:</string>
     <string name="player_standins_none">Sem sugestão do plano nem do catálogo; escolha na lista.</string>

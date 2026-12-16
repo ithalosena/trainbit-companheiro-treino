@@ -172,4 +172,23 @@ class MigrationSqlTest {
         assertEquals(listOf(1L), db.longs("SELECT COUNT(*) FROM SetLogEntity WHERE repsDone = 44"))
         db.close()
     }
+
+    @Test
+    fun `10 to 11 marks no exercise as extra and keeps every row`() {
+        val db = create(10)
+        db.exec("INSERT INTO PlanEntity (id, name, startDate, durationWeeks, goal, notes, rawJson, createdAt, status, number, previousPlanId, phase, closedAt) VALUES (1, 'Bloco', '2026-12-01', 4, '', '', '{}', 0, 'active', 1, NULL, NULL, NULL)")
+        db.exec("INSERT INTO PlannedSessionEntity (id, planId, weekNumber, dayOfWeek, date, type, title, estimatedMinutes, status, skipReason, variant, optional, startedAt, plannedDate, sequence, daysLate, gapDaysAtStart, reentryApplied, warmupType, warmupMinutes, warmupNote) VALUES (10, 1, 1, 'mon', '2026-12-01', 'strength', 'A', 60, 'done', NULL, 'gym', 0, 5000, '2026-12-01', 1, NULL, NULL, NULL, 'bike', 5, NULL)")
+        db.exec("INSERT INTO ExerciseEntity (id, canonicalName, muscles) VALUES ('supino-reto-barra', 'Supino reto com barra', NULL)")
+        db.exec("INSERT INTO PlannedExerciseEntity (id, sessionId, exerciseId, orderIndex, sets, reps, loadKg, restSeconds, rpeTarget, notes, status, skipReason, substituteExerciseId, substituteReason, extraSets, variant, queueOrder, postponeCount, postponeReason, timerStartedAt, timerAccumulatedMs, pain, painNote, subSets, subReps, subLoadKg, subRestSeconds, subNotes, alternatives) VALUES (100, 10, 'supino-reto-barra', 0, 3, '8', 60.0, 120, 8, '', 'pending', NULL, NULL, NULL, 1, 'gym', 0, 0, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, 'flexao-braco')")
+        db.exec("INSERT INTO SetLogEntity VALUES (1, 10, 100, 'supino-reto-barra', 0, 8, 60.0, 0, 8, 5000)")
+        MigrationSql.V10_TO_11.forEach { db.exec(it) }
+        for (table in schema(11).getValue("entities").jsonArray.map { it.jsonObject.getValue("tableName").jsonPrimitive.content }) {
+            assertEquals(expectedColumns(11, table), columns(db, table), table)
+        }
+        assertEquals(listOf(0L), db.longs("SELECT isExtra FROM PlannedExerciseEntity"))
+        assertEquals(listOf(1L), db.longs("SELECT extraSets FROM PlannedExerciseEntity"))
+        assertEquals(listOf(5L), db.longs("SELECT warmupMinutes FROM PlannedSessionEntity"))
+        assertEquals(listOf(1L), db.longs("SELECT COUNT(*) FROM SetLogEntity"))
+        db.close()
+    }
 }

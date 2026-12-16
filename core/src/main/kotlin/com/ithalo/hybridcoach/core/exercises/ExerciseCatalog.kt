@@ -12,6 +12,8 @@ import java.text.Normalizer
 /**
  * An exercise the app knows. [primary] and [secondary] are pt-BR muscle labels ("peitoral", "tríceps"...);
  * [kind] is "força", "tempo" or "cardio"; [autoTranslated] marks a Portuguese name made by rules, to review.
+ * [category], [mechanic] and [level] are free-exercise-db's codes ("strength", "stretching"...; "compound",
+ * "isolation"; "beginner", "intermediate", "expert"), null when unknown.
  */
 data class CatalogEntry(
     val id: String,
@@ -23,6 +25,9 @@ data class CatalogEntry(
     val equipment: String? = null,
     val kind: String = "força",
     val autoTranslated: Boolean = false,
+    val category: String? = null,
+    val mechanic: String? = null,
+    val level: String? = null,
 )
 
 /** A possible match for an unknown name, best first; [score] from 0 to 1. */
@@ -174,6 +179,9 @@ class ExerciseCatalog(val entries: List<CatalogEntry>) {
                     equipment = o.str("equipment"),
                     kind = o.str("kind") ?: "força",
                     autoTranslated = o["auto_translated"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    category = o.str("category"),
+                    mechanic = o.str("mechanic"),
+                    level = o.str("level"),
                 )
             }
 
@@ -191,7 +199,7 @@ object StandIns {
         val muscle = current.primary.firstOrNull() ?: return emptyList()
         return catalog
             .filter { it.id != current.id && it.primary.firstOrNull() == muscle && it.kind == current.kind && it.equipment != current.equipment }
-            .sortedWith(compareBy({ it.autoTranslated }, { it.canonicalName.length }))
+            .sortedWith(compareBy({ it.autoTranslated }, { it.mechanic != current.mechanic }, { it.canonicalName.length }))
             .take(limit)
     }
 }

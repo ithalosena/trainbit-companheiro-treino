@@ -15,6 +15,7 @@ import com.ithalo.hybridcoach.core.strength.RestCue
 import com.ithalo.hybridcoach.core.summary.SessionStatus
 import com.ithalo.hybridcoach.core.strength.RestTimer
 import com.ithalo.hybridcoach.core.strength.SessionProgress
+import com.ithalo.hybridcoach.core.strength.QuickSet
 import com.ithalo.hybridcoach.core.strength.TimedTarget
 import com.ithalo.hybridcoach.core.strength.SessionQueue
 import com.ithalo.hybridcoach.core.strength.WorkClock
@@ -48,6 +49,9 @@ data class Inputs(val reps: String = "", val load: String = "", val failed: Bool
 }
 
 data class RestUi(val remaining: Int, val total: Int)
+
+/** The warm-up set of an exercise, shown as a flame next to the hearts; [done] once tapped or the work started. */
+data class RampUi(val plannedExerciseId: Long, val set: WarmupSet, val done: Boolean)
 
 /** Stopwatch of a timed exercise ("8min"): counts up past [target] until paused. */
 data class WorkTimerUi(val elapsed: Int = 0, val target: Int, val running: Boolean = false) {
@@ -110,11 +114,14 @@ class PlayerViewModel(
     private val rules: suspend () -> ProgressionRules = { ProgressionRules() },
     /** Ajustes > Progressão > Séries de aquecimento. */
     private val warmupSetsOn: suspend () -> Boolean = { true },
-) : ViewModel() {
-    // --- general warm-up (T8): a card before the first exercise, with a stopwatch that only lives on this screen
-    private val warmupClock = MutableStateFlow(WorkClock())
+    /** Warm-up state kept across leaving the screen; null keeps it in memory only. */
+    private val memory: PlayerMemory? = null,
+) : ViewModel(), WorkoutCommands {
+    // --- general warm-up (T8): a card before the first exercise; its stopwatch is saved (PlayerMemory), so leaving
+    // the screen and coming back keeps counting
+    private val warmupClock = MutableStateFlow(memory?.warmupClock ?: WorkClock())
     private val warmupTick = MutableStateFlow(0L)
-    private val warmupClosed = MutableStateFlow(false)
+    private val warmupClosed = MutableStateFlow(memory?.warmupClosed ?: false)
     private var warmupJob: Job? = null
 
     /** Null once a set is logged, or after "Feito"/"Pular", or when the plan has no warm-up. */
@@ -133,6 +140,7 @@ class PlayerViewModel(
     fun startWarmup() {
         val now = System.currentTimeMillis()
         warmupClock.value = warmupClock.value.start(now)
+        memory?.warmupClock = warmupClock.value
         warmupJob?.cancel()
         warmupJob = viewModelScope.launch {
             while (true) {
@@ -150,20 +158,23 @@ class PlayerViewModel(
 
     fun pauseWarmup() {
         warmupClock.value = warmupClock.value.pause(System.currentTimeMillis())
+        memory?.warmupClock = warmupClock.value
         warmupJob?.cancel()
     }
 
     fun closeWarmup() {
         warmupJob?.cancel()
         warmupClosed.value = true
+        memory?.warmupClosed = true
     }
 
     // --- warm-up sets (T8): the ramp of the current exercise, shown until its first work set or "Pular"
     private val ramps = MutableStateFlow<Map<Long, List<WarmupSet>>>(emptyMap())
-    private val rampsClosed = MutableStateFlow<Set<Long>>(emptySet())
+    private val rampsClosed = MutableStateFlow(memory?.rampsDone ?: emptySet())
 
     fun closeRamp(plannedExerciseId: Long) {
         rampsClosed.value = rampsClosed.value + plannedExerciseId
+        memory?.rampsDone = rampsClosed.value
     }
 
     private val suggestionFlow = MutableStateFlow<LoadDecision?>(null)
@@ -238,17 +249,20 @@ class PlayerViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, PlayerUi())
 
-    /** The ramp to show now: the current exercise's, before its first work set. */
-    val currentRamp: StateFlow<Pair<Long, List<WarmupSet>>?> by lazy {
+    /**
+     * The warm-up set of the current exercise (the flame next to the hearts): pending until tapped or until the
+     * first work set is logged.
+     */
+    val currentRamp: StateFlow<RampUi?> by lazy {
         combine(ui, ramps, rampsClosed) { u, r, closed ->
             val ex = u.current ?: return@combine null
             val id = ex.planned.id
-            r[id]?.takeIf { ex.ownLogs.isEmpty() && id !in closed }?.let { id to it }
+            r[id]?.firstOrNull()?.let { RampUi(id, it, done = ex.ownLogs.isNotEmpty() || id in closed) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     }
 
     init {
-        viewModelScope.launch { catalog.value = repository.exercises() }
+        viewModelScope.launch { catalog.value = repository.pickableExercises() }
         viewModelScope.launch {
             // Ramps follow the queue order and the swaps; recomputed only when those change.
             repository.observeSessionExercises(sessionId)
@@ -271,6 +285,10 @@ class PlayerViewModel(
                 .collect { ex -> if (ex != null) prefill(ex) }
         }
         viewModelScope.launch { resumeRest() }
+        // A warm-up stopwatch left running keeps going (and still stops itself at the target).
+        if (warmupClock.value.running) startWarmup()
+        // The notification buttons (and the watch) reach this screen's code while it is open.
+        WorkoutBridge.register(sessionId, this)
         viewModelScope.launch {
             // Opening the workout starts it: the session and Today show "Continuar" from now on.
             val session = ui.first { it.loaded }.session
@@ -337,7 +355,7 @@ class PlayerViewModel(
 
     private fun currentIndex(list: List<PlayerExercise>, manual: Int?): Int? {
         if (manual != null && list.getOrNull(manual)?.progress?.isComplete == false) return manual
-        return SessionProgress.nextExercise(list.map { it.progress })
+        return currentOpen(list)
     }
 
     private suspend fun prefill(ex: PlayerExercise) {
@@ -353,8 +371,12 @@ class PlayerViewModel(
         suggestionFlow.value = runCatching { suggest(ex, timedTarget != null) }.getOrNull()
         record.value = repository.bestSet(ex.item.effectiveExerciseId, timed = timedTarget != null)
             ?.let { RecordUi(it.loadKg, it.repsDone, timedTarget != null) }
-        // A stopwatch already under way (saved before leaving the screen) shows its time, not the default.
-        val clockSeconds = ex.clock.elapsedSeconds(System.currentTimeMillis()).takeIf { timedTarget != null && it > 0 }
+        // A stopwatch already under way (saved before leaving the screen) shows its time, not the default. Read fresh:
+        // the sets and the exercises are two queries, and right after a set the new set can arrive before the reset
+        // stopwatch, which prefilled the last set's time into the next one.
+        val clock = repository.observeSessionExercises(sessionId).first()
+            .firstOrNull { it.exercise.id == p.id }?.exercise?.let { WorkClock(it.timerAccumulatedMs, it.timerStartedAt) } ?: ex.clock
+        val clockSeconds = clock.elapsedSeconds(System.currentTimeMillis()).takeIf { timedTarget != null && it > 0 }
         val reps = clockSeconds ?: SessionProgress.defaultReps(p.reps)
         inputs.value = Inputs(reps = reps?.toString().orEmpty(), load = load?.let(::formatLoad).orEmpty())
     }
@@ -431,7 +453,23 @@ class PlayerViewModel(
 
     // --- sets ---
 
-    fun logSet() {
+    fun logSet() = logSet(fromOutside = false)
+
+    /** "Série feita" on a notification or the watch: same as the button, with the values in the fields. */
+    override fun setDone() {
+        val state = ui.value
+        val ex = state.current ?: return
+        val stopwatchRunning = TimedTarget.seconds(ex.planned.reps) != null && ex.clock.running
+        if (!stopwatchRunning && !state.inputs.canLog) {
+            notifier.needsPhone(sessionId)
+            return
+        }
+        logSet(fromOutside = true)
+    }
+
+    override fun addRest(seconds: Int) = adjustRest(seconds)
+
+    private fun logSet(fromOutside: Boolean) {
         val state = ui.value
         val index = state.currentIndex ?: return
         val ex = state.exercises[index]
@@ -460,27 +498,25 @@ class PlayerViewModel(
                 CoachLines.NEW_RECORD + " "
             } else ""
 
-            val progress = state.exercises.mapIndexed { i, e -> if (i == index) e.progress.copy(loggedSets = e.progress.loggedSets + 1) else e.progress }
-            val keepManual = manualIndex.value?.takeIf { progress.getOrNull(it)?.isComplete == false }
+            val (keepManual, after) = afterLogging(state.exercises, index, manualIndex.value, load)
             manualIndex.value = keepManual
-            val next = keepManual ?: SessionProgress.nextExercise(progress)
-            if (next == null) {
+            if (after == null) {
                 cancelRest()
+                if (fromOutside) notifier.sessionComplete()
                 speaker.speak(recordLine + CoachLines.SESSION_DONE)
                 return@launch
             }
-            val target = state.exercises[next]
-            val same = next == index
-            val nextSet = CoachLines.NextSet(
-                exercise = target.item.exerciseName,
-                setNumber = if (same) ex.logs.size + 2 else target.logs.size + 1,
-                totalSets = target.totalSets,
-                target = target.planned.reps,
-                loadKg = if (same) load else target.planned.loadKg,
-            )
+            val nextSet = after.next
+            val same = after.sameExercise
+            val line = QuickSet.line(nextSet)
             val rest = ex.planned.restSeconds
             val announcement = recordLine + CoachLines.afterSet(rest, nextSet, same)
-            if (rest > 0) startRest(rest, announcement, goLine = CoachLines.restOver(nextSet, same)) else speaker.speak(announcement)
+            if (rest > 0) {
+                startRest(rest, announcement, goLine = CoachLines.restOver(nextSet, same), nextLine = line)
+            } else {
+                speaker.speak(announcement)
+                notifier.nextSet(sessionId, line)
+            }
         }
     }
 
@@ -501,11 +537,11 @@ class PlayerViewModel(
      * [announcement] is said at the start ("Descanse 1 minuto e 30. Depois, ..."), "Faltam 10 segundos"
      * on long rests, the 3-2-1 countdown, then [goLine] ("Vai! Série 2 de 4.") instead of a generic end.
      */
-    private fun startRest(seconds: Int, announcement: String?, startedAgoMs: Long = 0, goLine: String? = null) {
+    private fun startRest(seconds: Int, announcement: String?, startedAgoMs: Long = 0, goLine: String? = null, nextLine: String? = null) {
         restJob?.cancel()
         val timer = RestTimer(SystemClock.elapsedRealtime() - startedAgoMs, seconds)
         restTimer = timer
-        notifier.show(timer.remainingSeconds(SystemClock.elapsedRealtime()) * 1000L)
+        notifier.show(timer.remainingSeconds(SystemClock.elapsedRealtime()) * 1000L, sessionId, nextLine)
         restJob = viewModelScope.launch {
             announcement?.let { speaker.speak(it) }
             var previous = Int.MAX_VALUE
@@ -534,7 +570,10 @@ class PlayerViewModel(
         notifier.show(timer.remainingSeconds(SystemClock.elapsedRealtime()) * 1000L)
     }
 
-    fun skipRest() = cancelRest()
+    override fun skipRest() {
+        cancelRest()
+        notifier.skip()
+    }
 
     private fun cancelRest() {
         notifier.cancel()
@@ -557,7 +596,7 @@ class PlayerViewModel(
         manualIndex.value = null
         cancelRest()
         viewModelScope.launch {
-            repository.saveQueue(SessionQueue.postpone(queue, ex.planned.id))
+            repository.saveQueue(SessionQueue.postpone(queue, ex.planned.id, completeIds(state)))
             repository.setPostponed(ex.planned.id, ex.planned.postponeCount + 1, reason ?: ex.planned.postponeReason)
         }
     }
@@ -612,6 +651,16 @@ class PlayerViewModel(
     /** Stand-ins for the current exercise when its equipment is busy (T13). */
     suspend fun standIns(): List<ExerciseEntity> = ui.value.current?.let { repository.standInsFor(it.item) }.orEmpty()
 
+    /** The whole catalog for a swap, the current exercise's main muscle first (then alphabetical, as before). */
+    suspend fun swapCatalog(): List<ExerciseEntity> {
+        val all = ui.value.catalog
+        val current = ui.value.current ?: return all
+        val muscles = repository.observeMuscles().first()
+        val muscle = muscles[current.item.effectiveExerciseId]?.primary?.firstOrNull() ?: return all
+        val (same, other) = all.partition { muscles[it.id]?.primary?.firstOrNull() == muscle }
+        return same + other
+    }
+
     /** How [exerciseId] would be done in place of the current exercise (for the substitute dialog). */
     suspend fun prescriptionFor(exerciseId: String): Prescription? {
         val ex = ui.value.current ?: return null
@@ -623,6 +672,14 @@ class PlayerViewModel(
         val ex = ui.value.current ?: return
         if (ex.clock.running || ex.clock.accumulatedMs > 0) notifier.cancelWorkTimer()
         viewModelScope.launch { repository.substituteExercise(ex.planned.id, exerciseId, reason, prescription, reps) }
+    }
+
+    /** How [exerciseId] would be done as an extra exercise (item 16). */
+    suspend fun prescriptionForExtra(exerciseId: String): Prescription = repository.prescriptionForExtra(exerciseId, sessionId)
+
+    /** Adds [exerciseId] at the end of this workout, tagged "Extra"; it is not part of the plan's x/y. */
+    fun addExtraExercise(exerciseId: String, prescription: Prescription, reps: String) {
+        viewModelScope.launch { repository.addExtraExercise(sessionId, exerciseId, prescription, reps) }
     }
 
     fun addExtraSet() {
@@ -642,14 +699,15 @@ class PlayerViewModel(
     fun finish(rpe: Int, note: String, onDone: () -> Unit) {
         viewModelScope.launch {
             repository.finishSession(sessionId, rpe, note)
-            notifier.cancel()
+            notifier.forget()
             notifier.workoutEnded()
             onDone()
         }
     }
 
     override fun onCleared() {
-        // The rest notification and the workout service outlive the screen on purpose.
+        // The rest notification and the workout service outlive the screen on purpose; their buttons go to QuickLog.
+        WorkoutBridge.unregister(this)
         restJob?.cancel()
         speaker.shutdown()
     }

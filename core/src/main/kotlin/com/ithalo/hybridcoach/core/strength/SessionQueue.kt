@@ -6,8 +6,19 @@ package com.ithalo.hybridcoach.core.strength
  * function takes and returns the planned-exercise ids in queue order.
  */
 object SessionQueue {
-    /** [id] goes to the end of the queue; its logged sets and timer are untouched. */
-    fun postpone(order: List<Long>, id: Long): List<Long> = if (id !in order) order else order - id + id
+    /**
+     * [id] goes right after the next exercise that is not [complete] (equipment taken: do the next one, then come
+     * back). Postponing again moves it one more open exercise. Its logged sets and timer are untouched. With no open
+     * exercise after it, nothing changes.
+     */
+    fun postpone(order: List<Long>, id: Long, complete: Set<Long> = emptySet()): List<Long> {
+        val from = order.indexOf(id)
+        if (from < 0) return order
+        val anchor = order.drop(from + 1).firstOrNull { it !in complete } ?: return order
+        val rest = order - id
+        val at = rest.indexOf(anchor) + 1
+        return rest.take(at) + id + rest.drop(at)
+    }
 
     /** [id] becomes the next exercise: placed right before the first one that is not [complete]. */
     fun doNow(order: List<Long>, id: Long, complete: Set<Long>): List<Long> {

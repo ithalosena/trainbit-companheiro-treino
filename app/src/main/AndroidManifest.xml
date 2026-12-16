@@ -45,6 +45,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".ui.player.WorkoutActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".reminders.TrainingReminders$Receiver"
             android:exported="false" />
 

@@ -66,4 +66,9 @@ object MigrationSql {
         "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `subNotes` TEXT",
         "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `alternatives` TEXT",
     )
+
+    /** 10 -> 11: exercises added during the workout (item 16). */
+    val V10_TO_11 = listOf(
+        "ALTER TABLE `PlannedExerciseEntity` ADD COLUMN `isExtra` INTEGER NOT NULL DEFAULT 0",
+    )
 }

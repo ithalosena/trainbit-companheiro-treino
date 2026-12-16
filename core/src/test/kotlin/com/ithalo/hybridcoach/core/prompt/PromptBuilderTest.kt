@@ -162,8 +162,8 @@ class PromptBuilderTest {
     fun `the prompt lists the valid exercises and asks for their ids`() {
         val prompt = PromptBuilder(resource("prompt_template.md"), resource("example_plan.json"), appExercises).build(answers, null)
         assertContains(prompt, "## Exercícios válidos")
-        assertContains(prompt, "- `supino-reto-barra`: Supino reto com barra")
-        assertContains(prompt, "- `leg-press-45`: Leg press 45")
+        assertContains(prompt, "`supino-reto-barra` Supino reto com barra")
+        assertContains(prompt, "`leg-press-45` Leg press 45")
         assertContains(prompt, "copie o nome exatamente como está em `name` e o id em `exercise_id`")
         assertContains(prompt, "`\"custom\": true`")
         assertFalse("Use apenas exercícios comuns de academia" in prompt)
@@ -173,12 +173,31 @@ class PromptBuilderTest {
     fun `training only at home lists only what can be done at home`() {
         val home = answers.copy(locations = listOf(Location.HOME))
         val prompt = PromptBuilder(resource("prompt_template.md"), resource("example_plan.json"), appExercises).build(home, null)
-        assertContains(prompt, "- `flexao-braco`:")
-        assertContains(prompt, "- `rosca-alternada-halteres`:")
+        assertContains(prompt, "`flexao-braco` ")
+        assertContains(prompt, "`rosca-alternada-halteres` ")
         assertFalse("`leg-press-45`" in prompt)
         assertFalse("`bike-ergometrica`" in prompt)
         val withBike = PromptBuilder(resource("prompt_template.md"), resource("example_plan.json"), appExercises).build(home.copy(hasBike = true), null)
-        assertContains(withBike, "- `bike-ergometrica`:")
+        assertContains(withBike, "`bike-ergometrica` ")
+        assertFalse("`fedb-cable-crunch`" in prompt)
+        assertContains(prompt, "`fedb-bent-over-two-dumbbell-row` Remada curvada com halteres")
+    }
+
+    @Test
+    fun `the whole catalog goes in, filtered and grouped by muscle`() {
+        val prompt = PromptBuilder(resource("prompt_template.md"), resource("example_plan.json"), appExercises).build(answers, null)
+        assertContains(prompt, "- **peitoral**: `supino-reto-barra` Supino reto com barra")
+        assertContains(prompt, "`fedb-v-bar-pulldown` Puxada com triângulo")
+        assertContains(prompt, "`fedb-cable-crunch` ")
+        // No olympic lifts, strongman, chains, expert variations or stretches without mobility extras.
+        listOf("fedb-power-clean", "fedb-atlas-stones", "fedb-deadlift-with-chains", "fedb-kipping-muscle-up", "fedb-quad-stretch")
+            .forEach { assertFalse("`$it`" in prompt, it) }
+        val mobility = answers.copy(extraSessions = 1, extraKinds = listOf(ExtraKind.MOBILITY))
+        assertContains(PromptBuilder(resource("prompt_template.md"), resource("example_plan.json"), appExercises).build(mobility, null), "`fedb-quad-stretch` ")
+        val limited = answers.copy(locations = listOf(Location.LIMITED))
+        val free = PromptBuilder(resource("prompt_template.md"), resource("example_plan.json"), appExercises).build(limited, null)
+        assertFalse("`fedb-cable-crunch`" in free)
+        assertContains(free, "`fedb-sumo-deadlift` ")
     }
 
     @Test

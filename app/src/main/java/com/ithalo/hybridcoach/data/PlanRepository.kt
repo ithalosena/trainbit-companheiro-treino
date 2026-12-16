@@ -136,7 +136,13 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
 
     /** Adds catalog exercises missing from the database (all on first run, new ones after an app update). */
     suspend fun seedExercises() = withContext(Dispatchers.IO) {
-        val existing = dao.exercises().map { it.id }.toSet()
+        val stored = dao.exercises()
+        // free-exercise-db exercises taken at import keep the catalog's name: the hand translation (item 15)
+        // replaces the old one made by rules.
+        stored.filter { it.id.startsWith("fedb-") }.forEach { e ->
+            libraryById[e.id]?.canonicalName?.takeIf { it != e.canonicalName }?.let { dao.renameExercise(e.id, it) }
+        }
+        val existing = stored.map { it.id }.toSet()
         val entries = ExerciseCatalog.parse(asset("exercises.json")).filter { it.id !in existing }
         if (entries.isEmpty()) return@withContext
         db.withTransaction {
@@ -176,7 +182,7 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
 
     /** The app's own exercises (reviewed Portuguese names), for the list in the prompt. */
     suspend fun promptExercises(): List<CatalogEntry> =
-        catalog().entries.filter { !it.autoTranslated && !it.id.startsWith("custom-") && !it.id.startsWith("fedb-") }
+        catalog().entries.filter { !it.autoTranslated && !it.id.startsWith("custom-") }
 
     /** Muscles of every exercise in the database, kept up to date (exercise id -> muscles). */
     fun observeMuscles(): Flow<Map<String, MuscleSet>> = dao.observeExercises().map { list ->
@@ -524,6 +530,45 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
     }
     suspend fun addExtraSet(id: Long) = dao.addExtraSet(id)
 
+    /** Every exercise the user can pick in the workout: the ones in the database, then the rest of the catalog. */
+    suspend fun pickableExercises(): List<ExerciseEntity> = withContext(Dispatchers.IO) {
+        val own = dao.exercises()
+        val ids = own.map { it.id }.toSet()
+        (own + library.filter { it.id !in ids }.map { ExerciseEntity(it.id, it.canonicalName) }).sortedBy { it.canonicalName.lowercase() }
+    }
+
+    /** How [exerciseId] would be done as an extra exercise: its last session, else the catalog default (3 x 10). */
+    suspend fun prescriptionForExtra(exerciseId: String, sessionId: Long): Prescription = withContext(Dispatchers.IO) {
+        val last = recentSessionsOf(exerciseId, sessionId).lastOrNull()
+        Substitution.prescribe(EXTRA_SETS, EXTRA_REPS, EXTRA_REST, last, libraryById[exerciseId]?.kind)
+    }
+
+    /**
+     * Adds [exerciseId] to the end of the workout as an extra exercise (item 16), with its own prescription ([reps]
+     * given by the user when asked). Returns its id.
+     */
+    suspend fun addExtraExercise(sessionId: Long, exerciseId: String, p: Prescription, reps: String): Long? = withContext(Dispatchers.IO) {
+        ensureExercise(exerciseId)
+        val session = dao.session(sessionId) ?: return@withContext null
+        val current = dao.observeSessionExercises(sessionId).first().map { it.exercise }
+        dao.insertPlannedExercise(
+            PlannedExerciseEntity(
+                sessionId = sessionId,
+                exerciseId = exerciseId,
+                orderIndex = (current.maxOfOrNull { it.orderIndex } ?: -1) + 1,
+                sets = p.sets,
+                reps = reps,
+                loadKg = p.loadKg,
+                restSeconds = p.restSeconds,
+                rpeTarget = null,
+                notes = "",
+                variant = session.variant,
+                queueOrder = (current.maxOfOrNull { it.queueOrder } ?: -1) + 1,
+                isExtra = true,
+            ),
+        )
+    }
+
     /** Set by the app container: told after a session was finished (true for a run), to cheer the avatar on. */
     var onSessionFinished: ((isRun: Boolean) -> Unit)? = null
 
@@ -865,3 +910,8 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
         exported
     }
 }
+
+/** Default prescription of an extra exercise with no history (item 16). */
+private const val EXTRA_SETS = 3
+private const val EXTRA_REPS = "10"
+private const val EXTRA_REST = 60

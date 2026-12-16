@@ -119,6 +119,11 @@ data class PlannedExerciseEntity(
     val subNotes: String? = null,
     /** Up to two stand-ins from the plan (`alternatives`), as exercise ids separated by commas. */
     val alternatives: String? = null,
+    /**
+     * Added by the user during the workout ("Exercício extra", item 16): its sets count for the flames, XP and the
+     * weekly volume, but not for the session's "exercise x/y" nor the plan's adherence.
+     */
+    val isExtra: Boolean = false,
 ) {
     /** What is being done now: the substitute's prescription when the exercise was swapped, else the plan's. */
     fun effective(): PlannedExerciseEntity = if (substituteExerciseId == null || subReps == null) this else copy(

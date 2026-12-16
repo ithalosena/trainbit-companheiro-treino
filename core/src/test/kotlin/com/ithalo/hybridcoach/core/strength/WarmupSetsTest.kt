@@ -16,32 +16,22 @@ import kotlin.test.assertTrue
 
 class WarmupSetsTest {
     @Test
-    fun `ramp rounds to the bar and to the plates`() {
-        // 80 kg on a bar, rounded down: 36 -> 35, 52 -> 50, 65.6 -> 65.
-        assertEquals(listOf(WarmupSet(35.0, 8), WarmupSet(50.0, 5), WarmupSet(65.0, 3)), WarmupSets.ramp(80.0, "barra"))
-        // 40 kg on a bar: the first sets fall to the empty bar and merge.
-        assertEquals(listOf(WarmupSet(20.0, 8), WarmupSet(25.0, 5), WarmupSet(32.5, 3)), WarmupSets.ramp(40.0, "barra"))
-        // Dumbbells move by 2 kg.
-        assertEquals(listOf(WarmupSet(8.0, 8), WarmupSet(14.0, 5), WarmupSet(18.0, 3)), WarmupSets.ramp(22.0, "halteres"))
+    fun `one set at half the load for 10 reps, rounded to the equipment`() {
+        assertEquals(WarmupSet(40.0, 10), WarmupSets.single(80.0, "barra"))
+        // On a bar it never goes under the empty bar.
+        assertEquals(WarmupSet(20.0, 10), WarmupSets.single(30.0, "barra"))
+        assertEquals(WarmupSet(10.0, 10), WarmupSets.single(22.0, "halteres"))
+        assertEquals(WarmupSet(25.0, 10), WarmupSets.single(50.0, "máquina"))
     }
 
     @Test
-    fun `too light for a ramp gives none`() {
-        assertEquals(emptyList(), WarmupSets.ramp(22.5, "barra"))
-        assertEquals(emptyList(), WarmupSets.ramp(4.0, "halteres"))
+    fun `too light for a lighter set gives none`() {
+        assertNull(WarmupSets.single(20.0, "barra"))
+        assertNull(WarmupSets.single(3.0, "halteres"))
     }
 
     @Test
-    fun `heavy by reps or by share of the max`() {
-        assertTrue(WarmupSets.isHeavy(60.0, "5", null))
-        assertTrue(WarmupSets.isHeavy(60.0, "6-8", null))
-        assertTrue(!WarmupSets.isHeavy(60.0, "12", null))
-        assertTrue(WarmupSets.isHeavy(60.0, "10", 80.0))
-        assertTrue(!WarmupSets.isHeavy(40.0, "12", 80.0))
-    }
-
-    @Test
-    fun `only the first exercise of each muscle group, and only heavy ones`() {
+    fun `first exercise of each muscle group, light or heavy`() {
         val ramps = WarmupSets.forSession(
             listOf(
                 RampInput(1, "peitoral", 80.0, "6-8", "barra"),
@@ -51,7 +41,14 @@ class WarmupSetsTest {
                 RampInput(5, "abdômen", null, "30s", null),
             ),
         )
-        assertEquals(setOf(1L, 4L), ramps.keys)
+        assertEquals(setOf(1L, 3L, 4L), ramps.keys)
+        assertEquals(listOf(WarmupSet(25.0, 10)), ramps[3L])
+    }
+
+    @Test
+    fun `a muscle without a load on its first exercise is warmed on the next one`() {
+        val ramps = WarmupSets.forSession(listOf(RampInput(1, "dorsal", null, "8", "barra fixa"), RampInput(2, "dorsal", 40.0, "10", "cabo")))
+        assertEquals(setOf(2L), ramps.keys)
     }
 
     @Test
