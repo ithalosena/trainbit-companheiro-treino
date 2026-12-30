@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +79,7 @@ import com.ithalo.hybridcoach.core.strength.WorkoutSummaries
 import com.ithalo.hybridcoach.core.strength.WorkoutSummary
 import com.ithalo.hybridcoach.ui.common.setLine
 import com.ithalo.hybridcoach.data.ExerciseEntity
+import com.ithalo.hybridcoach.data.SetLogEntity
 import com.ithalo.hybridcoach.ui.common.InfoCard
 import com.ithalo.hybridcoach.ui.common.LabeledTextField
 import com.ithalo.hybridcoach.ui.common.ScreenColumn
@@ -109,8 +111,15 @@ import com.ithalo.hybridcoach.ui.retro.RetroTitleStrip
 import com.ithalo.hybridcoach.ui.retro.pixelSprite
 import com.ithalo.hybridcoach.ui.retro.pixelFloat
 import com.ithalo.hybridcoach.ui.theme.Retro
+import com.ithalo.hybridcoach.ui.theme.clockText
 import com.ithalo.hybridcoach.ui.common.PT_BR
 import androidx.compose.foundation.layout.BoxWithConstraints
+
+/** " · " with a no-break space before the dot, so a line wrap never leaves the dot alone at the end of a line. */
+private const val DOT = "\u00A0· "
+
+/** Before the "Extra" tag: no-break spaces on both sides, so "· Extra" always stays together after the name. */
+private const val EXTRA_DOT = "\u00A0·\u00A0"
 
 @Composable
 fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
@@ -139,6 +148,7 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
     }
 
     var dialog by remember { mutableStateOf<PlayerDialog?>(null) }
+    var editing by remember { mutableStateOf<SetLogEntity?>(null) }
     // Which exercise the postpone dialog is for (null: the current one).
     var postponeIndex by remember { mutableStateOf<Int?>(null) }
     var confetti by remember { mutableIntStateOf(0) }
@@ -198,13 +208,16 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
                 val warmup by vm.warmup.collectAsStateWithLifecycle()
                 warmup?.let { WarmupCard(it, onStart = vm::startWarmup, onPause = vm::pauseWarmup, onClose = vm::closeWarmup) }
                 val ramp by vm.currentRamp.collectAsStateWithLifecycle()
-                ExerciseHeader(ui, current, ramp, onGoTo = vm::goTo, onPostpone = { dialog = PlayerDialog.Postpone }, onWarmupDone = vm::closeRamp)
+                ExerciseHeader(
+                    ui, current, ramp, onGoTo = vm::goTo, onPostpone = { dialog = PlayerDialog.Postpone },
+                    onWarmupDone = vm::closeRamp, onWarmupSkip = vm::skipRamp,
+                )
                 ui.newRecord?.let { rec ->
                     LaunchedEffect(rec.serial) { confetti++ }
                     NewRecordWindow(rec, onDismiss = vm::dismissRecord)
                 }
                 SetInputs(ui, vm)
-                LoggedSets(current)
+                LoggedSets(current, onEdit = { editing = it })
                 NextExercise(ui, onGoTo = vm::doNow)
                 QueueWindow(ui, onDoNow = vm::doNow, onPostpone = { i -> postponeIndex = i; dialog = PlayerDialog.Postpone }, onMove = vm::move)
             }
@@ -288,7 +301,70 @@ fun PlayerScreen(sessionId: Long, onBack: () -> Unit) {
             )
             null -> Unit
         }
+        editing?.let { log ->
+            EditSetDialog(
+                log = log,
+                timed = ui.exercises.firstOrNull { it.planned.id == log.plannedExerciseId }?.planned?.reps?.let(TimedTarget::isTimed) == true,
+                onSave = { reps, load, rpe -> vm.editSet(log.id, reps, load, rpe); editing = null },
+                onDelete = { vm.deleteSet(log.id); editing = null },
+                onDismiss = { editing = null },
+            )
+        }
     }
+}
+
+/** "Corrigir série": reps (or seconds), load and effort of a logged set, and "Apagar série" behind a second tap. */
+@Composable
+private fun EditSetDialog(
+    log: SetLogEntity,
+    timed: Boolean,
+    onSave: (Int, Double, Int?) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = Retro.colors
+    var reps by remember(log.id) { mutableStateOf(log.repsDone.toString()) }
+    var load by remember(log.id) { mutableStateOf(if (timed && log.loadKg == 0.0) "" else formatKg(log.loadKg)) }
+    var rpe by remember(log.id) { mutableIntStateOf(log.rpe ?: 0) }
+    var confirmDelete by remember(log.id) { mutableStateOf(false) }
+    val repsValue = reps.trim().toIntOrNull()?.takeIf { it in 0..9999 }
+    val loadValue = load.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..1000.0 } ?: if (timed && load.isBlank()) 0.0 else null
+    RetroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.edit_set_title, log.setIndex + 1),
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    RetroTextField(
+                        value = reps,
+                        onValueChange = { v -> reps = v.filter(Char::isDigit).take(4) },
+                        label = stringResource(if (timed) R.string.player_time_done else R.string.player_reps_done),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    RetroTextField(
+                        value = load,
+                        onValueChange = { v -> load = v.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
+                        label = stringResource(if (timed) R.string.player_load_optional else R.string.player_load_used),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                EffortBar(rpe, { rpe = it })
+                if (confirmDelete) Text(stringResource(R.string.edit_set_delete_warning), style = Retro.type.bodySmall, color = c.danger)
+                RetroTextButton(onClick = { if (confirmDelete) onDelete() else confirmDelete = true }) {
+                    Text(stringResource(if (confirmDelete) R.string.edit_set_delete_confirm else R.string.edit_set_delete), color = c.danger)
+                }
+            }
+        },
+        confirmButton = {
+            RetroButton(
+                onClick = { if (repsValue != null && loadValue != null) onSave(repsValue, loadValue, rpe.takeIf { it > 0 }) },
+                enabled = repsValue != null && loadValue != null,
+            ) { Text(stringResource(R.string.action_save)) }
+        },
+        dismissButton = { RetroTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }
 
 private enum class PlayerDialog { More, Skip, Substitute, Postpone, Pain, ExtraExercise }
@@ -356,6 +432,7 @@ private fun ExerciseHeader(
     onGoTo: (Int) -> Unit,
     onPostpone: () -> Unit,
     onWarmupDone: (Long) -> Unit,
+    onWarmupSkip: (Long) -> Unit,
 ) {
     val c = Retro.colors
     // Extra exercises (item 16) stay out of "EX. x/y" and of the bar: they are not part of the plan.
@@ -380,8 +457,15 @@ private fun ExerciseHeader(
             PixelSprite(sprite, Modifier.pixelFloat(amplitude = 1.dp), pixel = pixel)
         }
     }
+    // With extra sets: "Série 6/7 +1" over the planned ones, then "Série extra 1/1".
+    val extraSets = p.extraSets
+    val setTitle = when {
+        extraSets == 0 -> stringResource(R.string.player_set_of, current.logs.size + 1, current.totalSets)
+        current.logs.size < p.sets -> stringResource(R.string.player_set_of_extras, current.logs.size + 1, p.sets, extraSets)
+        else -> stringResource(R.string.player_extra_set_of, (current.logs.size - p.sets + 1).coerceAtMost(extraSets), extraSets)
+    }
     RetroTitleStrip(
-        stringResource(R.string.player_set_of, current.logs.size + 1, current.totalSets),
+        setTitle,
         trailing = when {
             current.planned.isExtra -> stringResource(R.string.session_extra_tag)
             // Extras are out of the count but in the queue: say how many, so "6/6" with 7 in the queue adds up.
@@ -421,9 +505,10 @@ private fun ExerciseHeader(
             }
         }
         // Remaining sets as "lives" (only while they fit on one line), the warm-up set as a flame before them.
-        if (current.totalSets in 1..10 || ramp != null) {
+        val flame = ramp?.takeIf { !it.skipped }
+        if (current.totalSets in 1..10 || flame != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ramp?.let { WarmupFlame(it, onDone = { onWarmupDone(it.plannedExerciseId) }) }
+                flame?.let { WarmupFlame(it, onDone = { onWarmupDone(it.plannedExerciseId) }) }
                 if (current.totalSets in 1..10) HeartMeter(current = current.totalSets - current.logs.size, max = current.totalSets, size = 18.dp)
             }
         }
@@ -433,6 +518,14 @@ private fun ExerciseHeader(
                 style = Retro.type.bodySmall,
                 color = c.inkSoft,
             )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RetroOutlinedButton(onClick = { onWarmupDone(it.plannedExerciseId) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.warmup_set_register))
+                }
+                RetroTextButton(onClick = { onWarmupSkip(it.plannedExerciseId) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.warmup_set_skip))
+                }
+            }
         }
         val target = buildList {
             val seconds = TimedTarget.seconds(p.reps)
@@ -441,7 +534,7 @@ private fun ExerciseHeader(
             p.rpeTarget?.let { add("esforço $it") }
             add(stringResource(R.string.session_rest, p.restSeconds))
         }
-        Text(stringResource(R.string.player_target, target.joinToString(" · ")), style = Retro.type.body)
+        Text(stringResource(R.string.player_target, target.joinToString(DOT)), style = Retro.type.body)
         if (p.notes.isNotBlank()) Text(p.notes, style = Retro.type.bodySmall, color = c.inkSoft)
     }
 }
@@ -490,7 +583,7 @@ private fun RestBar(rest: RestUi, onMinus: () -> Unit, onPlus: () -> Unit, onSki
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             HourglassSpinner(size = 24.dp, tint = c.accent2)
             Text(
-                "%d:%02d".format(rest.remaining / 60, rest.remaining % 60),
+                clockText("%d:%02d".format(rest.remaining / 60, rest.remaining % 60)),
                 style = Retro.type.display.copy(fontSize = 30.sp, lineHeight = 36.sp),
                 color = if (rest.remaining <= 3) c.accent else c.ink,
             )
@@ -571,7 +664,7 @@ private fun LogBar(ui: PlayerUi, vm: PlayerViewModel, postponed: PostponedUi?) {
             onClick = vm::logSet,
             modifier = Modifier.heightIn(min = 60.dp),
             icon = "check",
-            enabled = ui.inputs.canLog,
+            enabled = ui.inputs.canLog(ui.current?.planned?.reps?.let(TimedTarget::isTimed) == true),
         )
     }
 }
@@ -686,7 +779,7 @@ private fun WorkTimerCard(timer: WorkTimerUi, onStart: () -> Unit, onPause: () -
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (timer.running && !timer.reached) HourglassSpinner(size = 36.dp, tint = c.inkSoft)
             Text(
-                TimedTarget.format(timer.elapsed),
+                clockText(TimedTarget.format(timer.elapsed)),
                 Modifier.padding(start = 16.dp),
                 style = Retro.type.display.copy(fontSize = 52.sp, lineHeight = 58.sp),
                 color = if (timer.reached) c.accent else c.ink,
@@ -722,12 +815,17 @@ private fun WorkTimerCard(timer: WorkTimerUi, onStart: () -> Unit, onPause: () -
 }
 
 @Composable
-private fun LoggedSets(current: PlayerExercise) {
+private fun LoggedSets(current: PlayerExercise, onEdit: (SetLogEntity) -> Unit) {
     if (current.logs.isEmpty()) return
-    // A window, so the title and its rows always show together.
+    // A window, so the title and its rows always show together. Tapping a set opens "Corrigir série".
     RetroWindow(stringResource(R.string.player_logged), Modifier.fillMaxWidth()) {
+        HelpText(stringResource(R.string.player_logged_hint))
         current.logs.forEach { log ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onEdit(log) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 PixelIcon(if (log.failed) "x" else "check", tint = if (log.failed) Retro.colors.danger else Retro.colors.success, size = 16.dp)
                 Text(setLine(log, current.planned.reps), style = Retro.type.body)
             }
@@ -758,7 +856,7 @@ private fun NextExercise(ui: PlayerUi, onGoTo: (Int) -> Unit) {
     val target = buildList {
         add("${ex.totalSets - ex.logs.size} × " + (TimedTarget.seconds(p.reps)?.let { TimedTarget.format(it) } ?: p.reps))
         p.loadKg?.let { add("${formatKg(it)} kg") }
-    }.joinToString(" · ")
+    }.joinToString(DOT)
     Row(
         Modifier.fillMaxWidth().clickable { onGoTo(next) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -768,7 +866,7 @@ private fun NextExercise(ui: PlayerUi, onGoTo: (Int) -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.player_next_exercise), style = Retro.type.label, color = c.inkSoft)
             Text(
-                if (ex.planned.isExtra) "${ex.item.exerciseName} · ${stringResource(R.string.session_extra_tag)}" else ex.item.exerciseName,
+                if (ex.planned.isExtra) "${ex.item.exerciseName}$EXTRA_DOT${stringResource(R.string.session_extra_tag)}" else ex.item.exerciseName,
                 style = Retro.type.heading,
                 color = c.ink,
             )
@@ -933,7 +1031,8 @@ private fun SubstituteDialog(
     val filtered = remember(query, exercises, suggested) {
         val q = ExerciseCatalog.normalize(query)
         val ids = suggested.map { it.id }.toSet()
-        suggested + exercises.filter { it.id !in ids && (q.isEmpty() || ExerciseCatalog.normalize(it.canonicalName).contains(q)) }
+        fun matches(e: ExerciseEntity) = q.isEmpty() || ExerciseCatalog.normalize(e.canonicalName).contains(q)
+        suggested.filter(::matches) + exercises.filter { it.id !in ids && matches(it) }
     }
     RetroDialog(
         onDismissRequest = onDismiss,
@@ -943,7 +1042,7 @@ private fun SubstituteDialog(
                 if (hasLogs) Text(stringResource(R.string.player_substitute_has_sets), style = Retro.type.bodySmall, color = c.danger)
                 if (withReason) LabeledTextField(stringResource(R.string.session_skip_reason), reason, { reason = it })
                 LabeledTextField(stringResource(R.string.import_map_search), query, { query = it })
-                if (suggested.isNotEmpty()) Text(stringResource(R.string.player_substitute_suggested), style = Retro.type.label, color = c.inkSoft)
+                if (filtered.any { it in suggested }) Text(stringResource(R.string.player_substitute_suggested), style = Retro.type.label, color = c.inkSoft)
                 LazyColumn(Modifier.heightIn(max = 220.dp)) {
                     items(filtered, key = { it.id }) { exercise ->
                         val isSelected = exercise == selected
@@ -970,7 +1069,7 @@ private fun SubstituteDialog(
                         LabeledTextField(stringResource(R.string.player_substitute_ask_reps), reps, { reps = it.take(8) })
                     } else {
                         val target = TimedTarget.seconds(known)?.let(TimedTarget::format) ?: stringResource(R.string.player_target_reps, known)
-                        val load = p.loadKg?.let { " · ${formatKg(it)} kg" }.orEmpty()
+                        val load = p.loadKg?.let { "$DOT${formatKg(it)} kg" }.orEmpty()
                         Text(stringResource(R.string.player_substitute_plan, p.sets, target + load, p.restSeconds), style = Retro.type.bodySmall, color = c.inkSoft)
                     }
                 }
@@ -1090,16 +1189,21 @@ private fun QueueWindow(ui: PlayerUi, onDoNow: (Int) -> Unit, onPostpone: (Int) 
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (ex.planned.isExtra) "${ex.item.exerciseName} · ${stringResource(R.string.session_extra_tag)}" else ex.item.exerciseName,
+                        if (ex.planned.isExtra) "${ex.item.exerciseName}$EXTRA_DOT${stringResource(R.string.session_extra_tag)}" else ex.item.exerciseName,
                         style = Retro.type.body,
-                        color = if (done) c.inkFaint else c.ink,
+                        // inkSoft, not inkFaint: only ink and inkSoft are contrast-checked for reading text.
+                        color = if (done) c.inkSoft else c.ink,
                     )
                     val status = buildList {
-                        add(stringResource(R.string.player_queue_sets, ex.logs.size, ex.totalSets))
+                        val extra = ex.planned.extraSets
+                        add(
+                            if (extra > 0) stringResource(R.string.player_queue_sets_extras, minOf(ex.logs.size, ex.planned.sets), ex.planned.sets, extra)
+                            else pluralStringResource(R.plurals.player_queue_sets, ex.totalSets, ex.logs.size, ex.totalSets),
+                        )
                         if (ex.skipped) add(stringResource(R.string.player_queue_skipped))
                         // Only while it is still waiting: not once done, nor while it is the one being done.
                         if (ex.planned.postponeCount > 0 && !done && i != ui.currentIndex) add(stringResource(R.string.player_queue_postponed))
-                    }.joinToString(" · ")
+                    }.joinToString(DOT)
                     Text(status, style = Retro.type.bodySmall, color = c.inkSoft)
                 }
                 when {
@@ -1136,7 +1240,7 @@ private fun PostponeDialog(
                 if (reason == busy && onSubstitute != null) {
                     Text(stringResource(R.string.player_standins_title), style = Retro.type.label, color = Retro.colors.ink)
                     if (standIns.isEmpty()) HelpText(stringResource(R.string.player_standins_none))
-                    else Text(standIns.joinToString(" · ") { it.canonicalName }, style = Retro.type.bodySmall, color = Retro.colors.inkSoft)
+                    else Text(standIns.joinToString(DOT) { it.canonicalName }, style = Retro.type.bodySmall, color = Retro.colors.inkSoft)
                     RetroOutlinedButton(onClick = onSubstitute, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.player_standins_swap)) }
                 }
             }

@@ -121,7 +121,9 @@ class RunEngine(val steps: List<RunStep>, private val settings: RunSettings, ini
                     state = state.copy(distanceM = state.distanceM + r.meters, lastFix = fix)
                     if (moved) state = state.copy(lastMoveActiveMs = state.activeMs(nowMs))
                 }
-                smoother.add(state.activeMs(nowMs), state.distanceM)
+                val active = state.activeMs(nowMs)
+                smoother.add(active, state.distanceM)
+                LocationFilter.speedOf(fix)?.let { smoother.addSpeed(active, it) }
             }
         }
         return evaluate(nowMs)
@@ -247,9 +249,9 @@ class RunEngine(val steps: List<RunStep>, private val settings: RunSettings, ini
             }
         }
 
-        // The smoothed pace still reflects the previous block for one window, so wait before judging it.
+        // Judged on this block's readings only, and not in its first window, while the runner changes speed.
         if (stepSeconds >= settings.smoothingSeconds) {
-            val pace = smoother.pace()
+            val pace = smoother.pace(sinceMs = state.stepStartActiveMs)
             coach.evaluate(active, pace, step.pace)?.let { advice -> if (pace != null) cues += Cue.Pace(advice, pace) }
         }
         return cues

@@ -25,6 +25,11 @@ class PlayerMemory(context: Context, private val sessionId: Long) {
         get() = prefs.getStringSet(KEY_RAMPS, emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         set(v) = prefs.edit().putStringSet(KEY_RAMPS, v.map { it.toString() }.toSet()).apply()
 
+    /** Warm-up sets the player chose to skip ("Pular aquecimento"): their flame is not shown. */
+    var rampsSkipped: Set<Long>
+        get() = prefs.getStringSet(KEY_SKIPPED, emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+        set(v) = prefs.edit().putStringSet(KEY_SKIPPED, v.map { it.toString() }.toSet()).apply()
+
     private companion object {
         const val PREFS = "player_memory"
         const val KEY_SESSION = "session"
@@ -32,5 +37,6 @@ class PlayerMemory(context: Context, private val sessionId: Long) {
         const val KEY_STARTED = "warmupStarted"
         const val KEY_CLOSED = "warmupClosed"
         const val KEY_RAMPS = "rampsDone"
+        const val KEY_SKIPPED = "rampsSkipped"
     }
 }

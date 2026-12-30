@@ -46,12 +46,18 @@ data class Inputs(val reps: String = "", val load: String = "", val failed: Bool
     val repsValue: Int? get() = reps.trim().toIntOrNull()?.takeIf { it in 0..9999 }
     val loadValue: Double? get() = load.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..1000.0 }
     val canLog: Boolean get() = repsValue != null && loadValue != null
+
+    /** Timed work (plank, bike) may carry a load, but needs none: an empty field is logged as 0 kg (no load). */
+    fun loadFor(timed: Boolean): Double? = loadValue ?: if (timed && load.isBlank()) 0.0 else null
+
+    fun canLog(timed: Boolean): Boolean = repsValue != null && loadFor(timed) != null
 }
 
 data class RestUi(val remaining: Int, val total: Int)
 
 /** The warm-up set of an exercise, shown as a flame next to the hearts; [done] once tapped or the work started. */
-data class RampUi(val plannedExerciseId: Long, val set: WarmupSet, val done: Boolean)
+/** [skipped]: "Pular aquecimento" (no flame); [done] covers both registered and skipped. */
+data class RampUi(val plannedExerciseId: Long, val set: WarmupSet, val done: Boolean, val skipped: Boolean = false)
 
 /** Stopwatch of a timed exercise ("8min"): counts up past [target] until paused. */
 data class WorkTimerUi(val elapsed: Int = 0, val target: Int, val running: Boolean = false) {
@@ -172,6 +178,16 @@ class PlayerViewModel(
     private val ramps = MutableStateFlow<Map<Long, List<WarmupSet>>>(emptyMap())
     private val rampsClosed = MutableStateFlow(memory?.rampsDone ?: emptySet())
 
+    private val rampsSkipped = MutableStateFlow(memory?.rampsSkipped ?: emptySet())
+
+    /** "Pular aquecimento": the warm-up set is dropped for this exercise, flame and all. */
+    fun skipRamp(plannedExerciseId: Long) {
+        rampsSkipped.value = rampsSkipped.value + plannedExerciseId
+        memory?.rampsSkipped = rampsSkipped.value
+        closeRamp(plannedExerciseId)
+    }
+
+    /** "Registrar aquecimento" (or the flame): done; it is still never logged as a work set. */
     fun closeRamp(plannedExerciseId: Long) {
         rampsClosed.value = rampsClosed.value + plannedExerciseId
         memory?.rampsDone = rampsClosed.value
@@ -254,10 +270,10 @@ class PlayerViewModel(
      * first work set is logged.
      */
     val currentRamp: StateFlow<RampUi?> by lazy {
-        combine(ui, ramps, rampsClosed) { u, r, closed ->
+        combine(ui, ramps, rampsClosed, rampsSkipped) { u, r, closed, skipped ->
             val ex = u.current ?: return@combine null
             val id = ex.planned.id
-            r[id]?.firstOrNull()?.let { RampUi(id, it, done = ex.ownLogs.isNotEmpty() || id in closed) }
+            r[id]?.firstOrNull()?.let { RampUi(id, it, done = ex.ownLogs.isNotEmpty() || id in closed, skipped = id in skipped) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     }
 
@@ -460,7 +476,7 @@ class PlayerViewModel(
         val state = ui.value
         val ex = state.current ?: return
         val stopwatchRunning = TimedTarget.seconds(ex.planned.reps) != null && ex.clock.running
-        if (!stopwatchRunning && !state.inputs.canLog) {
+        if (!stopwatchRunning && !state.inputs.canLog(TimedTarget.isTimed(ex.planned.reps))) {
             notifier.needsPhone(sessionId)
             return
         }
@@ -478,7 +494,7 @@ class PlayerViewModel(
         val stopwatch = ex.clock.takeIf { timedTarget != null && it.running }?.elapsedSeconds(System.currentTimeMillis())
         if (timedTarget != null) notifier.cancelWorkTimer()
         val reps = stopwatch ?: state.inputs.repsValue ?: return
-        val load = state.inputs.loadValue ?: return
+        val load = state.inputs.loadFor(timedTarget != null) ?: return
         // Same rule as the game engine: the first log is the baseline, later ones must beat it.
         val timed = timedTarget != null
         val best = state.record
@@ -522,6 +538,21 @@ class PlayerViewModel(
 
     fun dismissRecord() {
         newRecord.value = null
+    }
+
+    /** "Corrigir série": new reps (seconds when timed), load and effort for a set already logged. */
+    fun editSet(id: Long, reps: Int, loadKg: Double, rpe: Int?) {
+        viewModelScope.launch { repository.updateSetLog(id, reps, loadKg, rpe) }
+    }
+
+    /** "Apagar série": any set, not only the last; deleting the newest one also ends its rest, like undo. */
+    fun deleteSet(id: Long) {
+        val last = ui.value.exercises.flatMap { it.logs }.maxWithOrNull(compareBy({ it.timestamp }, { it.id }))
+        if (last?.id == id) {
+            cancelRest()
+            manualIndex.value = null
+        }
+        viewModelScope.launch { repository.deleteSetLogRenumbering(id) }
     }
 
     fun undoLast() {

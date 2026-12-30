@@ -172,7 +172,7 @@ fun SettingsScreen(onBack: (() -> Unit)?, onDesign: () -> Unit) {
                         HelpText(stringResource(R.string.settings_tolerance_help))
                         RetroDivider()
                         Text(stringResource(R.string.settings_smoothing), style = Retro.type.body)
-                        ChoiceChips(listOf(10, 20, 30), s.smoothingSeconds, { "$it s" }) { v -> vm.update { it.copy(smoothingSeconds = v) } }
+                        ChoiceChips(listOf(10, 15), s.smoothingSeconds, { "$it s" }) { v -> vm.update { it.copy(smoothingSeconds = v) } }
                         HelpText(stringResource(R.string.settings_smoothing_help))
                         RetroDivider()
                         IntStepper(stringResource(R.string.settings_interval), s.minAlertIntervalSec, 15..120, step = 15, suffix = " s") { v -> vm.update { it.copy(minAlertIntervalSec = v) } }

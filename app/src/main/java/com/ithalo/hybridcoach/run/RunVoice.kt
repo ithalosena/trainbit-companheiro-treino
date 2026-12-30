@@ -50,6 +50,8 @@ class RunVoice(context: Context) {
                     override fun onDone(utteranceId: String?) = finished()
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) = finished()
+                    // Cut by speakNow(): flushed phrases end here instead of onDone.
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) = finished()
                 })
             }
             initialized = true
@@ -74,7 +76,15 @@ class RunVoice(context: Context) {
     /** True while something is queued or being spoken. */
     val speaking: Boolean get() = pending.get() > 0
 
-    fun speak(text: String) {
+    fun speak(text: String) = say(text, TextToSpeech.QUEUE_ADD)
+
+    /** Top priority (a block change): stops whatever is being said or waiting, and says this right away. */
+    fun speakNow(text: String) {
+        if (!initialized) synchronized(early) { early.clear() }
+        say(text, TextToSpeech.QUEUE_FLUSH)
+    }
+
+    private fun say(text: String, mode: Int) {
         if (!initialized) {
             synchronized(early) { if (early.size < 10) early.addLast(text) }
             return
@@ -83,7 +93,7 @@ class RunVoice(context: Context) {
         if (!enabled || !ready || engine == null) return
         if (pending.getAndIncrement() == 0) audio.requestAudioFocus(focusRequest)
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }
-        engine.speak(text, TextToSpeech.QUEUE_ADD, params, "run-${System.nanoTime()}")
+        engine.speak(text, mode, params, "run-${System.nanoTime()}")
     }
 
     private fun finished() {

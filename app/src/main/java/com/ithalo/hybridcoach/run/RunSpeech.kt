@@ -17,6 +17,11 @@ fun formatKmh(v: Double): String = "%.1f".format(PT_BR, v)
  * block targets are said as speeds, which is what the user sets on the machine.
  */
 class RunSpeech(private val res: Resources, private val treadmill: Boolean = false) {
+    companion object {
+        /** A block starts or the blocks are over: said first, cutting anything else, with a vibration. */
+        fun isBlockChange(cue: Cue) = cue is Cue.StepStart || cue is Cue.BlocksDone
+    }
+
     fun text(cue: Cue): String = when (cue) {
         is Cue.StepStart -> {
             val s = cue.step
@@ -31,13 +36,14 @@ class RunSpeech(private val res: Resources, private val treadmill: Boolean = fal
             res.getString(R.string.voice_step_start, name, amount(s)) + target
         }
         is Cue.StepEnd -> res.getString(R.string.voice_step_end, kindName(cue.step.kind))
-        is Cue.StepHalf -> res.getString(R.string.voice_step_half, kindName(cue.step.kind))
+        is Cue.StepHalf -> res.getString(R.string.voice_step_half)
         Cue.BlocksDone -> res.getString(R.string.voice_blocks_done)
         Cue.AutoPaused -> res.getString(R.string.voice_auto_paused)
         Cue.AutoResumed -> res.getString(R.string.voice_auto_resumed)
         is Cue.StepEndingSoon -> cue.next?.let { res.getString(R.string.voice_step_ending_next, cue.seconds, kindName(it.kind)) }
             ?: res.getString(R.string.voice_step_ending_last, cue.seconds)
-        is Cue.Kilometer -> res.getString(R.string.voice_km, cue.km, duration(cue.splitSeconds.toLong()), pace(cue.avgPaceSecPerKm))
+        // The split of one km is that km's pace: "Quilômetro 2, 11 e 24".
+        is Cue.Kilometer -> res.getString(R.string.voice_km, cue.km, pace(cue.splitSeconds))
         is Cue.Pace -> when (cue.advice) {
             PaceAdvice.SPEED_UP -> if (treadmill) res.getString(R.string.voice_speed_up_treadmill, kmh(RunEngine.kmhForPace(cue.paceSecPerKm)))
             else res.getString(R.string.voice_speed_up, pace(cue.paceSecPerKm))
@@ -73,7 +79,8 @@ class RunSpeech(private val res: Resources, private val treadmill: Boolean = fal
         }
     }
 
-    private fun pace(secPerKm: Int) = "${secPerKm / 60} e ${secPerKm % 60}"
+    /** "6 e 30", or just "7" on a whole minute. */
+    private fun pace(secPerKm: Int) = if (secPerKm % 60 == 0) "${secPerKm / 60}" else "${secPerKm / 60} e ${secPerKm % 60}"
 
     private fun kmh(v: Double) = formatKmh(v)
 

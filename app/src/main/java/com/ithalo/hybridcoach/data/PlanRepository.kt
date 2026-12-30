@@ -450,6 +450,16 @@ class PlanRepository(private val db: AppDatabase, private val context: Context) 
 
     suspend fun deleteSetLog(id: Long) = dao.deleteSetLog(id)
 
+    /** Fixes a logged set (reps or seconds, load, effort); history, records and XP follow from the logs. */
+    suspend fun updateSetLog(id: Long, reps: Int, loadKg: Double, rpe: Int?) = dao.updateSetLog(id, reps, loadKg, rpe)
+
+    /** Deletes any set of an exercise; the ones after it move up one number, so the next set takes the free one. */
+    suspend fun deleteSetLogRenumbering(id: Long) = db.withTransaction {
+        val log = dao.setLog(id) ?: return@withTransaction
+        dao.deleteSetLog(id)
+        dao.shiftSetIndexesDown(log.plannedExerciseId, log.setIndex)
+    }
+
     /**
      * Warm-up ramps of a workout (core WarmupSets), by planned exercise id, for [items] in the order they will be
      * done: main muscle and equipment from the catalog, work load from the plan (or the last one used), estimated

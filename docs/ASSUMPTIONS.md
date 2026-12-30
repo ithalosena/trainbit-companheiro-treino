@@ -245,3 +245,24 @@
 - **Alvo "bike 1 x 5:18":** não é sobra de bug; o exercício extra copia a última vez (1 série de 318 s).
 - **Relógio sem nada:** o player mantém a tela do celular acesa e o Galaxy Wearable, por padrão, só manda notificação ao relógio com a tela do celular apagada. Sem mudança de código; teste com a tela apagada ou ligando a opção de mostrar com o celular em uso.
 - Em aberto com ele: esconder o campo de carga em exercícios por tempo.
+
+## Carga opcional em exercício por tempo (próxima versão, 2026-12-16)
+
+- Pedido dele: "tirar a obrigatoriedade do campo para esses casos; o vazio vira sem carga". Em exercício por tempo (prancha, bike) o campo "Carga (kg, opcional)" pode ficar vazio e a série grava 0 kg; quem quiser põe a carga (prancha com anilha). Exercício de repetição continua exigindo a carga. Vale também para o "Série feita" do relógio com o player aberto.
+
+## Detalhes visuais do player, print de 15/12 (próxima versão, 2026-12-16)
+- Corrigido: nome de exercício feito na fila usava `inkFaint` (sem garantia de contraste); agora `inkSoft`.
+- Corrigido: o dois-pontos do Doto peso 900 desenha duas cruzes, a de baixo abaixo da linha; `clockText()` (theme/Type.kt) troca só o ":" pelo do DotGothic16. Vale para descanso, cronômetro do exercício e tempo da corrida.
+- Corrigido: separador " · " do player usa espaço não separável antes do ponto, para não sobrar "·" sozinho no fim da linha; "x de y séries" virou plural ("0 de 1 série").
+- Mantido: zero com ponto no campo de carga é o desenho do Departure Mono (fonte dos números, dígitos de largura fixa); trocar seria mudança de design, não defeito.
+- Mantido: o switch "Falhou?" já muda posição, cor da trilha e marca I/O; sem defeito claro no código. Se no celular continuar confuso, avaliar texto "SIM/NÃO" ao lado.
+
+## Rodada 0.22.0 (2026-12-29)
+- Troca de bloco: QUEUE_FLUSH no TTS + vibração com uso ALARM (para valer com tela apagada e celular no silencioso). Só a primeira fala de bloco corta; o km e o pace entram depois na fila. O primeiro bloco não corta o "Treino iniciado".
+- Pace: velocidade Doppler (Location.speed) com precisão <= 15 m e speedAccuracy <= 1 m/s, média aparada em 15 s. Fallback por distância em 30 s, porque posições são bem mais ruidosas. A diferença de tempo final com o Samsung (31:11 x 31:54) provavelmente vem da pausa automática do HC (tira o tempo parado); não mexi.
+- Tolerância do aviso = max(ajuste, 3% do limite da faixa): a 11:30/km, 0,05 m/s de erro já são ~24 s/km. Decidido sem perguntar por ser ajuste interno do aviso; reverter se ele achar que avisa pouco.
+- Cooldown: mesmo aviso do mesmo lado espera 2x o intervalo; trocar de lado ou voltar à faixa zera.
+- Corrigir série: UPDATE em SetLogEntity, sem mudança de esquema. Apagar renumera setIndex das seguintes, senão a próxima série repetiria número.
+- Pular aquecimento guarda em PlayerMemory (rampsSkipped) e esconde o foguinho; registrar só apaga a linha, como o toque no fogo.
+- Descanso no relógio: nada novo. A notificação de descanso já tem +15 s e Pular desde 0.20.0; não aparecer no relógio deve ser o Galaxy Wearable (tela do celular ligada, notificação silenciosa). Contagem ao vivo no relógio depende do app do relógio: fora.
+- Drive G: não estava montado; APK em Downloads e enviado pelo chat.

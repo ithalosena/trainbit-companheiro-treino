@@ -122,6 +122,15 @@ interface HybridDao {
     @Query("DELETE FROM SetLogEntity WHERE id = :id")
     suspend fun deleteSetLog(id: Long)
 
+    @Query("SELECT * FROM SetLogEntity WHERE id = :id")
+    suspend fun setLog(id: Long): SetLogEntity?
+
+    @Query("UPDATE SetLogEntity SET repsDone = :reps, loadKg = :loadKg, rpe = :rpe WHERE id = :id")
+    suspend fun updateSetLog(id: Long, reps: Int, loadKg: Double, rpe: Int?)
+
+    @Query("UPDATE SetLogEntity SET setIndex = setIndex - 1 WHERE plannedExerciseId = :plannedExerciseId AND setIndex > :setIndex")
+    suspend fun shiftSetIndexesDown(plannedExerciseId: Long, setIndex: Int)
+
     @Query("SELECT * FROM SetLogEntity WHERE sessionId = :sessionId ORDER BY timestamp, id")
     fun observeSetLogs(sessionId: Long): Flow<List<SetLogEntity>>
 

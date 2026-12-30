@@ -58,6 +58,7 @@ import com.ithalo.hybridcoach.ui.retro.RetroWindow
 import com.ithalo.hybridcoach.ui.retro.bevel
 import com.ithalo.hybridcoach.ui.retro.pixelFloat
 import com.ithalo.hybridcoach.ui.theme.Retro
+import com.ithalo.hybridcoach.ui.theme.clockText
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -299,7 +300,7 @@ private fun RunningContent(ui: RunUi, context: Context) {
             }
         }
         Text(
-            RunService.elapsedText(ui.activeSeconds),
+            clockText(RunService.elapsedText(ui.activeSeconds)),
             Modifier.fillMaxWidth(),
             style = Retro.type.display.copy(fontSize = 36.sp, lineHeight = 44.sp),
             color = if (ui.paused) c.inkSoft else c.ink,

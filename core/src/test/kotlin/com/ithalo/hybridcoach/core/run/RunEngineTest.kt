@@ -68,9 +68,9 @@ class RunEngineTest {
     @Test
     fun `pace alerts follow the target and wait for the smoothing window`() {
         val r = Runner(engine(RunStep(RunBlockKind.STEADY, 600, null, steadyPace)))
-        r.run(25, 360) // too slow from the start, but the first window is not judged
+        r.run(14, 360) // too slow from the start, but the first window is not judged
         assertEquals(emptyList(), r.of<Cue.Pace>())
-        r.run(20, 360)
+        r.run(10, 360)
         val first = r.of<Cue.Pace>().first()
         assertEquals(PaceAdvice.SPEED_UP, first.advice)
         assertTrue(first.paceSecPerKm in 350..370, "pace ${first.paceSecPerKm}")

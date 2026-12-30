@@ -33,7 +33,8 @@ data class AppSettings(
     /** Speech rate (1 = engine default). */
     val voiceRate: Float = 1f,
     val paceToleranceSec: Int = 5,
-    val smoothingSeconds: Int = 20,
+    /** Pace window: 10 or 15 s (older saves with 20 or 30 are read as 15). */
+    val smoothingSeconds: Int = 15,
     val minAlertIntervalSec: Int = 30,
     val storeTrack: Boolean = false,
     val palette: RetroPalette = RetroPalette.BEGE,
@@ -221,7 +222,7 @@ class SettingsRepository(private val context: Context) {
             voiceName = p[Keys.VOICE_NAME],
             voiceRate = p[Keys.VOICE_RATE] ?: d.voiceRate,
             paceToleranceSec = p[Keys.TOLERANCE] ?: d.paceToleranceSec,
-            smoothingSeconds = p[Keys.SMOOTHING] ?: d.smoothingSeconds,
+            smoothingSeconds = (p[Keys.SMOOTHING] ?: d.smoothingSeconds).coerceIn(10, 15),
             minAlertIntervalSec = p[Keys.INTERVAL] ?: d.minAlertIntervalSec,
             storeTrack = p[Keys.TRACK] ?: d.storeTrack,
             palette = RetroPalette.entries.firstOrNull { it.name == p[Keys.PALETTE] } ?: d.palette,

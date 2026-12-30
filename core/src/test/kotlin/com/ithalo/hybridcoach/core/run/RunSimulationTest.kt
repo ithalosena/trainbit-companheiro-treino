@@ -32,7 +32,12 @@ class RunSimulationTest {
     }
 
     @Test
-    fun `thirty minutes with noisy gps gives sane alerts and splits`() {
+    fun `thirty minutes with noisy gps and doppler speed gives sane alerts and splits`() = simulate(doppler = true)
+
+    @Test
+    fun `without doppler speed the position fallback is sane too`() = simulate(doppler = false)
+
+    private fun simulate(doppler: Boolean) {
         val random = Random(42)
         val engine = RunEngine(intervalSession, RunSettings(), RunState(startedAtMs = 0))
         val cues = mutableListOf<Pair<Long, Cue>>()
@@ -43,11 +48,13 @@ class RunSimulationTest {
             t += 1000
             meters += 1000.0 / runnerPace(engine.currentStep)
             val noise = random.nextDouble(-3.0, 3.0)
+            // Receiver speed: right on average, off by up to 0.3 m/s per reading; now and then missing.
+            val speed = (1000.0 / runnerPace(engine.currentStep) + random.nextDouble(-0.3, 0.3)).toFloat()
             val fix = when {
                 random.nextInt(40) == 0 -> fixAt(t, meters + 300) // jump
                 random.nextInt(15) == 0 -> fixAt(t, meters, accuracy = 35f) // weak
                 else -> fixAt(t, meters + noise)
-            }
+            }.let { if (doppler && random.nextInt(10) != 0) it.copy(speedMps = speed, speedAccuracyMps = 0.4f) else it }
             cues += engine.onFix(fix, t).map { t to it }
             cues += engine.onTick(t).map { t to it }
         }

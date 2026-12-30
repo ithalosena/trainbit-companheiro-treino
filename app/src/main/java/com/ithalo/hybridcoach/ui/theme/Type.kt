@@ -2,13 +2,18 @@ package com.ithalo.hybridcoach.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
 import com.ithalo.hybridcoach.R
 
@@ -36,6 +41,19 @@ val DotoFamily = FontFamily(
         variationSettings = FontVariation.Settings(FontVariation.weight(900), FontVariation.Setting("ROND", 0f)),
     ),
 )
+
+/**
+ * A clock ("1:30") for the Doto display style. Doto's colon at weight 900 draws as two stacked crosses,
+ * the lower one below the baseline; the colon comes from DotGothic16 instead (two square dots),
+ * nudged up to the middle of the digits.
+ */
+fun clockText(text: String): AnnotatedString = buildAnnotatedString {
+    for (ch in text) {
+        if (ch == ':') {
+            withStyle(SpanStyle(fontFamily = DotGothicFamily, fontWeight = FontWeight.Normal, baselineShift = BaselineShift(0.06f))) { append(ch) }
+        } else append(ch)
+    }
+}
 
 @Immutable
 data class RetroTypography(

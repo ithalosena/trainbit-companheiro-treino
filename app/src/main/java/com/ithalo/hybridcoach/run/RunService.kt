@@ -12,11 +12,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.media.AudioAttributes
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -170,7 +175,7 @@ class RunService : Service() {
             voice.speak(getString(R.string.voice_recovered))
         } else {
             voice.speak(getString(R.string.voice_started))
-            handle(e.start(System.currentTimeMillis()))
+            handle(e.start(System.currentTimeMillis()), interrupt = false)
         }
         persist()
         publish()
@@ -186,9 +191,39 @@ class RunService : Service() {
         }
     }
 
-    private fun handle(cues: List<Cue>) {
-        cues.forEach { cue -> speech?.let { voice.speak(it.text(cue)) } }
+    /**
+     * Speaks the cues. A block change comes first: it cuts any phrase still being said (a long km split must never
+     * hide the start of a block) and vibrates, so it is noticed even with the voice off or the music loud.
+     * "Fim do bloco" is not said: the start of the next one already says it. [interrupt] is false only for the
+     * very first block, right after "Treino iniciado".
+     */
+    private fun handle(cues: List<Cue>, interrupt: Boolean = true) {
+        val change = cues.filter(RunSpeech::isBlockChange)
+        if (change.isNotEmpty() && interrupt) vibrate()
+        val s = speech
+        if (s != null) {
+            change.forEachIndexed { i, cue -> if (i == 0 && interrupt) voice.speakNow(s.text(cue)) else voice.speak(s.text(cue)) }
+            cues.filterNot { RunSpeech.isBlockChange(it) || it is Cue.StepEnd }.forEach { voice.speak(s.text(it)) }
+        }
         if (cues.any { it is Cue.Finished }) complete()
+    }
+
+    /** Two firm pulses; alarm usage so it is felt with the screen off and the phone on silent. */
+    private fun vibrate() {
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        } ?: return
+        if (!vibrator.hasVibrator()) return
+        val effect = VibrationEffect.createWaveform(longArrayOf(0, 400, 150, 400), -1)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+        }
     }
 
     private fun afterChange() {
@@ -381,4 +416,8 @@ class RunService : Service() {
     }
 }
 
-private fun Location.toFix() = Fix(time, latitude, longitude, if (hasAccuracy()) accuracy else Float.MAX_VALUE)
+private fun Location.toFix() = Fix(
+    time, latitude, longitude, if (hasAccuracy()) accuracy else Float.MAX_VALUE,
+    speedMps = if (hasSpeed()) speed else null,
+    speedAccuracyMps = if (hasSpeedAccuracy()) speedAccuracyMetersPerSecond else null,
+)

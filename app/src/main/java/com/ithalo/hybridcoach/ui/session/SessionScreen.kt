@@ -296,7 +296,7 @@ private fun ExerciseRow(item: PlannedExerciseWithName) {
     val e = item.exercise.effective()
     Column {
         Text(
-            if (e.isExtra) "${item.exerciseName} · ${stringResource(R.string.session_extra_tag)}" else item.exerciseName,
+            if (e.isExtra) "${item.exerciseName}\u00A0·\u00A0${stringResource(R.string.session_extra_tag)}" else item.exerciseName,
             style = Retro.type.heading,
         )
         MuscleChips(item.effectiveExerciseId, Modifier.padding(vertical = 2.dp))
